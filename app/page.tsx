@@ -55,6 +55,17 @@ export default function Home() {
   const planRows = data?.plan || [];
   const trades = data?.trades || [];
   const currentDay = data?.currentDay || 0;
+  const previewRows = useMemo(() => {
+    const start = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    const base = new Date(start + "T00:00:00Z").getTime();
+    return Array.from({ length: 180 }, (_, i) => {
+      const day = i + 1;
+      const close = 100 * Math.pow(1.03, day);
+      const previous = 100 * Math.pow(1.03, day - 1);
+      const date = new Date(base + i * 86400000).toISOString().slice(0, 10);
+      return { day, date, close, profit: close - previous };
+    });
+  }, []);
 
   if (loading) return <main className="shell"><div className="loading">Загружаю приложение…</div></main>;
   if (data?.error === "BLOB_READ_WRITE_TOKEN_NOT_CONFIGURED") return <main className="shell"><header className="top"><div className="brand">TRADING <span>180 DAYS</span></div></header><section className="panel"><h1>База данных не подключена</h1><p>Приложение уже собрано. К приватному хранилищу Vercel Blob не подключена переменная BLOB_READ_WRITE_TOKEN. Проверь подключение хранилища в настройках проекта Vercel.</p></section></main>;
@@ -62,7 +73,10 @@ export default function Home() {
 
   return <main className="shell">
     <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Личный торговый план · Москва (UTC+3)</div></div><div className="live"><i /> LIVE</div></header>
-    {!data?.started ? <section className="hero panel"><div className="eyebrow">ПЛАН НА 180 ДНЕЙ</div><h1>Начинаем с $100</h1><p>Фиксированный план роста 3% в день. Все 180 дней будут рассчитаны заранее и не изменятся из-за фактических результатов.</p><div className="start-grid"><div><small>Стартовый капитал</small><strong>$100.00</strong></div><div><small>Цель в день</small><strong>+3%</strong></div><div><small>Продолжительность</small><strong>180 дней</strong></div></div><button className="primary" onClick={startPlan} disabled={busy}>{busy ? "Запускаю…" : "Запустить 180-дневный план"}</button>{message && <p className="message">{message}</p>}</section> :
+    {!data?.started ? <>
+      <section className="hero panel"><div className="eyebrow">ГОТОВ К ЗАПУСКУ · 180 ДНЕЙ</div><h1>План роста капитала</h1><p>Стартовый капитал <b>$100</b>. Ежедневная цель <b>+3%</b> с капитализацией. Расписание ниже уже рассчитано на 180 дней и после запуска не будет пересчитываться.</p><div className="start-grid"><div><small>Стартовый капитал</small><strong>$100.00</strong></div><div><small>Ежедневный рост</small><strong>+3%</strong></div><div><small>Срок плана</small><strong>180 дней</strong></div></div><div className="launch-row"><div><b>План ещё не запущен</b><span>Дата старта закрепится только после нажатия кнопки.</span></div><button className="primary launch-button" onClick={startPlan} disabled={busy}>{busy ? "Запускаю…" : "Запустить план"}</button></div>{message && <p className="message">{message}</p>}</section>
+      <section className="panel table-panel"><div className="section-head"><div><div className="eyebrow">ПРЕДВАРИТЕЛЬНЫЙ РАСЧЁТ</div><h2>Все 180 дней плана</h2></div><span className="pill">Без запуска</span></div><div className="table-wrap"><table><thead><tr><th>День</th><th>Дата старта*</th><th>Плановая прибыль</th><th>Капитал на конец дня</th></tr></thead><tbody>{previewRows.map(row => <tr key={row.day}><td>{row.day}</td><td>{dateFmt(row.date)}</td><td className="positive">{fmt(row.profit)}</td><td>{fmt(row.close)}</td></tr>)}</tbody></table></div><p className="hint">* Даты показаны предварительно от сегодняшнего дня по Москве. При запуске план фиксирует дату и весь график. До нажатия кнопки никаких данных не записывается.</p></section>
+    </> :
     <>
       <section className="metrics">
         <div className="metric"><small>ФАКТИЧЕСКИЙ КАПИТАЛ</small><strong>{fmt(data.actualCapital)}</strong><span>Старт {fmt(data.settings?.initialCapital)}</span></div>
