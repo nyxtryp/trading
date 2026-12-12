@@ -58,11 +58,12 @@ export async function GET() {
     const deficits: Array<{ day: number; remaining: number }> = [];
     let availableSurplus = 0;
     for (const row of plan) {
-      if (row.day > currentDay) continue;
+      // A day fully paid from the bank is closed even when it is still in the future.
       if (row.closedFromBank) {
         row.status = "bank_closed";
         continue;
       }
+      if (row.day > currentDay) continue;
       const difference = row.pnl - row.targetProfit;
       const realSurplus = row.pnl - row.originalTargetProfit;
       if (difference < -0.0000001) {
