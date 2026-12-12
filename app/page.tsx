@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Trade = { id: string; traded_at: string; pnl: string; symbol?: string | null; note?: string | null };
-type PlanDay = { day: number; date: string; plannedClose: number; targetProfit: number; pnl: number; count: number; status?: "future" | "today" | "met" | "missed" | "covered"; uncovered?: number };
+type PlanDay = { day: number; date: string; plannedClose: number; originalTargetProfit: number; adjustment: number; targetProfit: number; pnl: number; count: number; status?: "future" | "today" | "met" | "missed" | "covered"; uncovered?: number };
 type State = {
   started: boolean; error?: string; today?: string; currentDay?: number; actualCapital?: number;
   plannedCapital?: number; bank?: number; lag?: number; totalPnl?: number; todayPnl?: number;
-  todayTrades?: number; finished?: boolean; settings?: { initialCapital: number; dailyRate: number; duration: number; startDate: string };
+  todayTrades?: number; totalAdjustments?: number; finished?: boolean; settings?: { initialCapital: number; dailyRate: number; duration: number; startDate: string };
   plan?: PlanDay[]; trades?: Trade[];
 };
 const fmt = (v = 0) => new Intl.NumberFormat("ru-RU", { style: "currency", currency: "USD" }).format(v);
@@ -21,6 +21,8 @@ export default function Home() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [adjustDay, setAdjustDay] = useState<number | null>(null);
+  const [adjustAmount, setAdjustAmount] = useState("");
 
   const refresh = useCallback(async () => {
     try {
@@ -38,6 +40,17 @@ export default function Home() {
     const j = await r.json();
     setBusy(false);
     if (!r.ok) { setMessage(j.error || "Не удалось запустить план."); return; }
+    await refresh();
+  }
+  async function addAdjustment(day: number) {
+    const amount = Number(adjustAmount.replace(",", "."));
+    if (!Number.isFinite(amount) || amount <= 0) { setMessage("Введи сумму корректировки больше нуля."); return; }
+    setBusy(true); setMessage("");
+    const r = await fetch("/api/adjustments", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ day, amount }) });
+    const j = await r.json();
+    setBusy(false);
+    if (!r.ok) { setMessage(j.error || "Не удалось скорректировать цель."); return; }
+    setAdjustDay(null); setAdjustAmount("");
     await refresh();
   }
   async function addTrade(e: React.FormEvent) {
@@ -90,7 +103,7 @@ export default function Home() {
         </div>
         <div className="panel"><div className="eyebrow">КОНТРОЛЬ ПЛАНА</div><h2>Сводка за 180 дней</h2><div className="summary-line"><span>Общий результат сделок</span><b className={(data.totalPnl || 0) >= 0 ? "positive" : "negative"}>{fmt(data.totalPnl)}</b></div><div className="summary-line"><span>Дата старта</span><b>{data.settings?.startDate}</b></div><div className="summary-line"><span>Часовой пояс</span><b>Europe/Moscow</b></div><div className="summary-line"><span>Пересчёт банка</span><b>После каждой сделки</b></div><div className="summary-line"><span>Снятие прибыли</span><b>Не предусмотрено</b></div><p className="hint">В журнал заносятся только закрытые сделки. Все результаты суммируются за московские сутки. Банк не уходит в минус: нехватка показывается отдельно как отставание.</p></div>
       </section>
-      <section className="panel table-panel"><div className="section-head"><div><div className="eyebrow">НЕИЗМЕННЫЙ ПЛАН</div><h2>Все 180 дней</h2></div><span className="pill">+3% ежедневно</span></div><div className="table-wrap"><table><thead><tr><th>День</th><th>Дата</th><th>Плановый капитал</th><th>Цель дня</th><th>Факт за день</th><th>Сделок</th><th>Статус</th></tr></thead><tbody>{planRows.map(row => <tr key={row.day} className={row.status === "today" ? "current" : row.status === "met" ? "day-met" : row.status === "covered" ? "day-covered" : row.status === "missed" ? "day-missed" : "day-future"}><td>{row.day}</td><td>{dateFmt(row.date)}</td><td>{fmt(row.plannedClose)}</td><td>{fmt(row.targetProfit)}</td><td className={row.pnl >= 0 ? "positive" : "negative"}>{fmt(row.pnl)}</td><td>{row.count}</td><td><span className={"status status-" + (row.status || "future")}>{row.status === "today" ? "Сегодня · открыт" : row.status === "met" ? "Выполнен" : row.status === "covered" ? "Закрыт банком" : row.status === "missed" ? "Не выполнен · остаток " + fmt(row.uncovered || 0) : "Будущий"}</span></td></tr>)}</tbody></table></div><p className="hint">Зелёный — дневная цель выполнена. «Закрыт банком» — недобор этого дня полностью компенсирован превышением плана в другие дни. Красный — непокрытая часть недобора. Сегодняшний день остаётся открытым до 00:00 по Москве.</p></section>
+      <section className="panel table-panel"><div className="section-head"><div><div className="eyebrow">НЕИЗМЕННЫЙ ПЛАН</div><h2>Все 180 дней</h2></div><span className="pill">+3% ежедневно</span></div><div className="table-wrap"><table><thead><tr><th>День</th><th>Дата</th><th>Плановый капитал</th><th>Цель дня</th><th>Корректировка</th><th>Факт за день</th><th>Сделок</th><th>Статус</th><th>Действие</th></tr></thead><tbody>{planRows.map(row => <tr key={row.day} className={row.status === "today" ? "current" : row.status === "met" ? "day-met" : row.status === "covered" ? "day-covered" : row.status === "missed" ? "day-missed" : "day-future"}><td>{row.day}</td><td>{dateFmt(row.date)}</td><td>{fmt(row.plannedClose)}</td><td>{fmt(row.targetProfit)}</td><td>{row.adjustment > 0 ? <span className="positive">−{fmt(row.adjustment)}</span> : "—"}</td><td className={row.pnl >= 0 ? "positive" : "negative"}>{fmt(row.pnl)}</td><td>{row.count}</td><td><span className={"status status-" + (row.status || "future")}>{row.status === "today" ? "Сегодня · открыт" : row.status === "met" ? "Выполнен" : row.status === "covered" ? "Закрыт банком" : row.status === "missed" ? "Не выполнен · остаток " + fmt(row.uncovered || 0) : "Будущий"}</span></td><td>{row.targetProfit > 0 && (data.bank || 0) > 0 ? (adjustDay === row.day ? <div className="adjust-inline"><input aria-label={"Сумма корректировки дня " + row.day} value={adjustAmount} onChange={e => setAdjustAmount(e.target.value)} inputMode="decimal" placeholder="Сумма $" /><button disabled={busy} onClick={() => addAdjustment(row.day)}>Применить</button><button className="secondary" disabled={busy} onClick={() => { setAdjustDay(null); setAdjustAmount(""); }}>×</button></div> : <button className="adjust-button" disabled={busy} onClick={() => { setAdjustDay(row.day); setAdjustAmount(""); }}>Снизить цель</button>) : "—"}</td></tr>)}</tbody></table></div><p className="hint">Ручные корректировки: {fmt(data.totalAdjustments || 0)}. Они уменьшают банк и цель выбранного дня, но не меняют фактический капитал и исходный график. Зелёный — дневная цель выполнена. «Закрыт банком» — недобор этого дня полностью компенсирован превышением плана в другие дни. Красный — непокрытая часть недобора. Сегодняшний день остаётся открытым до 00:00 по Москве.</p></section>
       <section className="panel table-panel"><div className="section-head"><div><div className="eyebrow">ЖУРНАЛ</div><h2>Последние сделки</h2></div><span className="pill">{trades.length} записей</span></div>{trades.length === 0 ? <p className="hint">Пока сделок нет. Добавь первую закрытую сделку выше.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Монета</th><th>Результат</th><th>Комментарий</th></tr></thead><tbody>{trades.map(t => <tr key={t.id}><td>{new Date(t.traded_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })}</td><td>{t.symbol || "—"}</td><td className={Number(t.pnl) >= 0 ? "positive" : "negative"}>{fmt(Number(t.pnl))}</td><td>{t.note || "—"}</td></tr>)}</tbody></table></div>}</section>
     </>}
     <footer>Trading 180 Days · расчёты по московскому времени · прибыль остаётся в капитале</footer>
