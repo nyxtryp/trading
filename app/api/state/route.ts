@@ -58,24 +58,25 @@ export async function GET() {
     const deficits: Array<{ day: number; remaining: number }> = [];
     let availableSurplus = 0;
     for (const row of plan) {
-      // A day fully paid from the bank is closed even when it is still in the future.
-      if (row.closedFromBank) {
-        row.status = "bank_closed";
-        continue;
-      }
+      // Future bank-closed days are marked immediately, but have no trade result yet.
+      if (row.closedFromBank) row.status = "bank_closed";
       if (row.day > currentDay) continue;
+
+      // A bank-closed day has a zero remaining target. Its real P&L still affects
+      // the historical surplus/deficit ledger instead of being silently ignored.
       const difference = row.pnl - row.targetProfit;
-      const realSurplus = row.pnl - row.originalTargetProfit;
+      const realSurplus = row.closedFromBank ? row.pnl : row.pnl - row.originalTargetProfit;
       if (difference < -0.0000001) {
         let remaining = -difference;
         const usedFromBank = Math.min(availableSurplus, remaining);
         availableSurplus -= usedFromBank;
         remaining -= usedFromBank;
         if (remaining > 0.0000001) deficits.push({ day: row.day, remaining });
-        row.status = row.day === currentDay ? "today" : "missed";
-      } else {
+        if (!row.closedFromBank) row.status = row.day === currentDay ? "today" : "missed";
+      } else if (!row.closedFromBank) {
         row.status = row.day === currentDay ? "today" : "met";
       }
+
       if (realSurplus > 0.0000001) {
         availableSurplus += realSurplus;
         for (const deficit of deficits) {
