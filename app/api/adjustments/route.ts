@@ -1,0 +1,50 @@
+import { NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
+import { appendAdjustment, readAppData } from "@/lib/db";
+import { dayNumber, moscowDateKey, plannedClose } from "@/lib/plan";
+
+export async function POST(request: Request) {
+  try {
+    const data = await readAppData();
+    if (!data.settings) return NextResponse.json({ error: "Сначала запусти план." }, { status: 409 });
+
+    const body = await request.json();
+    const day = Number(body.day);
+    const amount = Number(body.amount);
+    const s = data.settings;
+    const today = moscowDateKey();
+    const currentDay = Math.max(1, Math.min(s.duration_days, dayNumber(s.start_date, today)));
+
+    if (!Number.isInteger(day) || day < 1 || day > s.duration_days) {
+      return NextResponse.json({ error: "Выбран некорректный день плана." }, { status: 400 });
+    }
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return NextResponse.json({ error: "Укажи сумму корректировки больше нуля." }, { status: 400 });
+    }
+
+    const initial = Number(s.initial_capital);
+    const rate = Number(s.daily_rate);
+    const actual = initial + data.trades.reduce((sum, trade) => sum + (Number.isFinite(Number(trade.pnl)) ? Number(trade.pnl) : 0), 0);
+    const planned = plannedClose(initial, rate, currentDay);
+    const spent = data.adjustments.reduce((sum, item) => sum + item.amount, 0);
+    const availableBank = Math.max(0, actual - planned - spent);
+
+    const previousForDay = day === 1 ? initial : plannedClose(initial, rate, day - 1);
+    const originalTarget = plannedClose(initial, rate, day) - previousForDay;
+    const alreadyAdjusted = data.adjustments.filter(item => item.day === day).reduce((sum, item) => sum + item.amount, 0);
+    const remainingTarget = Math.max(0, originalTarget - alreadyAdjusted);
+
+    if (amount > availableBank + 0.000001) {
+      return NextResponse.json({ error: `Недостаточно банка. Доступно: $${availableBank.toFixed(2)}.` }, { status: 400 });
+    }
+    if (amount > remainingTarget + 0.000001) {
+      return NextResponse.json({ error: `Нельзя снизить цель ниже нуля. Для этого дня осталось: $${remainingTarget.toFixed(2)}.` }, { status: 400 });
+    }
+
+    await appendAdjustment({ id: randomUUID(), day, amount: Math.round(amount * 100) / 100, created_at: new Date().toISOString() });
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
