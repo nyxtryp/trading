@@ -42,16 +42,45 @@ export async function GET() {
       daily[key].count += 1;
     }
 
-    const actual = initial + totalPnl;
-    const target = plannedClose(initial, rate, currentDay);
     const plan = Array.from({ length: duration }, (_, i) => {
       const day = i + 1;
       const close = plannedClose(initial, rate, day);
       const previous = day === 1 ? initial : plannedClose(initial, rate, day - 1);
       const date = new Date(new Date(s.start_date + "T00:00:00Z").getTime() + i * 86400000).toISOString().slice(0, 10);
-      return { day, date, plannedClose: close, targetProfit: close - previous, ...(daily[date] || { pnl: 0, count: 0 }) };
+      return { day, date, plannedClose: close, targetProfit: close - previous, ...(daily[date] || { pnl: 0, count: 0 }), status: "future" as string, uncovered: 0 };
     });
 
+    // Positive deviations from the daily target cover the oldest missed targets.
+    // The allocation is recalculated from the full trade history on every request.
+    const deficits: Array<{ day: number; remaining: number }> = [];
+    for (const row of plan) {
+      if (row.day > currentDay) continue;
+      const difference = row.pnl - row.targetProfit;
+      if (difference < -0.0000001) {
+        deficits.push({ day: row.day, remaining: -difference });
+        row.status = "missed";
+      } else {
+        row.status = row.day === currentDay ? "today" : "met";
+      }
+      if (difference > 0.0000001) {
+        let surplus = difference;
+        for (const deficit of deficits) {
+          if (surplus <= 0.0000001) break;
+          if (deficit.remaining <= 0.0000001) continue;
+          const used = Math.min(surplus, deficit.remaining);
+          deficit.remaining -= used;
+          surplus -= used;
+        }
+      }
+    }
+    for (const deficit of deficits) {
+      const row = plan[deficit.day - 1];
+      row.uncovered = Math.max(0, deficit.remaining);
+      if (row.uncovered <= 0.01) row.status = "covered";
+    }
+
+    const actual = initial + totalPnl;
+    const target = plannedClose(initial, rate, currentDay);
     return NextResponse.json({
       started: true,
       settings: { initialCapital: initial, dailyRate: rate, duration, startDate: s.start_date },
