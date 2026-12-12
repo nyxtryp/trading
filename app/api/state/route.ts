@@ -47,7 +47,9 @@ export async function GET() {
       const close = plannedClose(initial, rate, day);
       const previous = day === 1 ? initial : plannedClose(initial, rate, day - 1);
       const date = new Date(new Date(s.start_date + "T00:00:00Z").getTime() + i * 86400000).toISOString().slice(0, 10);
-      return { day, date, plannedClose: close, targetProfit: close - previous, ...(daily[date] || { pnl: 0, count: 0 }), status: "future" as string, uncovered: 0 };
+      const originalTargetProfit = close - previous;
+      const adjustment = data.adjustments.filter(item => item.day === day).reduce((sum, item) => sum + item.amount, 0);
+      return { day, date, plannedClose: close, originalTargetProfit, adjustment, targetProfit: Math.max(0, originalTargetProfit - adjustment), ...(daily[date] || { pnl: 0, count: 0 }), status: "future" as string, uncovered: 0 };
     });
 
     // Positive deviations from the daily target cover the oldest missed targets.
@@ -57,6 +59,7 @@ export async function GET() {
     for (const row of plan) {
       if (row.day > currentDay) continue;
       const difference = row.pnl - row.targetProfit;
+      const realSurplus = row.pnl - row.originalTargetProfit;
       if (difference < -0.0000001) {
         let remaining = -difference;
         const usedFromBank = Math.min(availableSurplus, remaining);
@@ -67,8 +70,8 @@ export async function GET() {
       } else {
         row.status = row.day === currentDay ? "today" : "met";
       }
-      if (difference > 0.0000001) {
-        availableSurplus += difference;
+      if (realSurplus > 0.0000001) {
+        availableSurplus += realSurplus;
         for (const deficit of deficits) {
           if (availableSurplus <= 0.0000001) break;
           if (deficit.remaining <= 0.0000001) continue;
@@ -86,12 +89,13 @@ export async function GET() {
 
     const actual = initial + totalPnl;
     const target = plannedClose(initial, rate, currentDay);
+    const totalAdjustments = data.adjustments.reduce((sum, item) => sum + item.amount, 0);
     return NextResponse.json({
       started: true,
       settings: { initialCapital: initial, dailyRate: rate, duration, startDate: s.start_date },
       today, currentDay, actualCapital: actual, plannedCapital: target,
-      bank: Math.max(0, actual - target), lag: Math.max(0, target - actual),
-      totalPnl, todayPnl: daily[today]?.pnl || 0, todayTrades: daily[today]?.count || 0,
+      bank: Math.max(0, actual - target - totalAdjustments), lag: Math.max(0, target - actual),
+      totalPnl, totalAdjustments, todayPnl: daily[today]?.pnl || 0, todayTrades: daily[today]?.count || 0,
       finished: rawDay > duration, plan, trades,
     });
   } catch (error) {
