@@ -3,6 +3,8 @@ import { randomUUID } from "node:crypto";
 import { appendAdjustment, readAppData } from "@/lib/db";
 import { dayNumber, moscowDateKey, plannedClose } from "@/lib/plan";
 
+const cents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+
 export async function POST(request: Request) {
   try {
     const data = await readAppData();
@@ -11,7 +13,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const day = Number(body.day);
     const amountInput = Number(body.amount);
-    const amount = Math.round(amountInput * 100) / 100;
+    const amount = cents(amountInput);
     const s = data.settings;
     const today = moscowDateKey();
     const currentDay = Math.max(1, Math.min(s.duration_days, dayNumber(s.start_date, today)));
@@ -28,21 +30,24 @@ export async function POST(request: Request) {
     const actual = initial + data.trades.reduce((sum, trade) => sum + (Number.isFinite(Number(trade.pnl)) ? Number(trade.pnl) : 0), 0);
     const planned = plannedClose(initial, rate, currentDay);
     const spent = data.adjustments.reduce((sum, item) => sum + item.amount, 0);
-    const availableBank = Math.max(0, actual - planned - spent);
+    const availableBank = cents(Math.max(0, actual - planned - spent));
 
     const previousForDay = day === 1 ? initial : plannedClose(initial, rate, day - 1);
-    const originalTarget = plannedClose(initial, rate, day) - previousForDay;
-    const alreadyAdjusted = data.adjustments.filter(item => item.day === day).reduce((sum, item) => sum + item.amount, 0);
-    const remainingTarget = Math.max(0, originalTarget - alreadyAdjusted);
+    const originalTarget = cents(plannedClose(initial, rate, day) - previousForDay);
+    const alreadyAdjusted = cents(data.adjustments.filter(item => item.day === day).reduce((sum, item) => sum + item.amount, 0));
+    const remainingTarget = cents(Math.max(0, originalTarget - alreadyAdjusted));
 
-    if (amount > availableBank + 0.000001) {
+    if (remainingTarget <= 0) {
+      return NextResponse.json({ error: "Этот день уже полностью закрыт из банка." }, { status: 409 });
+    }
+    if (amount > availableBank) {
       return NextResponse.json({ error: `Недостаточно банка. Доступно: $${availableBank.toFixed(2)}.` }, { status: 400 });
     }
-    if (amount > remainingTarget + 0.01) {
+    if (amount > remainingTarget) {
       return NextResponse.json({ error: `Нельзя снизить цель ниже нуля. Для этого дня осталось: $${remainingTarget.toFixed(2)}.` }, { status: 400 });
     }
 
-    const closesDay = amount >= remainingTarget - 0.01;
+    const closesDay = amount === remainingTarget;
     await appendAdjustment({ id: randomUUID(), day, amount, created_at: new Date().toISOString() });
     return NextResponse.json({ ok: true, dayClosed: closesDay });
   } catch (error) {
