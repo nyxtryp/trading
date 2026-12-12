@@ -15,7 +15,7 @@ function signature(payload: string) {
 
 export function verifyPin(pin: unknown): boolean {
   const expected = process.env.APP_PASSWORD || "";
-  if (!/^\\d{6,16}$/.test(expected) || typeof pin !== "string" || !/^\\d{6,16}$/.test(pin)) return false;
+  if (!/^\d{6,16}$/.test(expected) || typeof pin !== "string" || !/^\d{6,16}$/.test(pin)) return false;
   const a = Buffer.from(pin);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
@@ -30,7 +30,7 @@ export function createSession() {
 export function isValidSession(token?: string) {
   if (!token) return false;
   const [payload, supplied, extra] = token.split(".");
-  if (!payload || !supplied || extra || !/^\\d{10}$/.test(payload)) return false;
+  if (!payload || !supplied || extra || !/^\d{10}$/.test(payload)) return false;
   const expires = Number(payload);
   if (!Number.isSafeInteger(expires) || expires <= Math.floor(Date.now() / 1000)) return false;
   try {
