@@ -15,7 +15,7 @@ function signature(payload: string) {
 
 export function verifyPin(pin: unknown): boolean {
   const expected = process.env.APP_PASSWORD || "";
-  if (!/^\d{6,16}$/.test(expected) || typeof pin !== "string" || !/^\d{6,16}$/.test(pin)) return false;
+  if (!/^\d{8,16}$/.test(expected) || typeof pin !== "string" || !/^\d{8,16}$/.test(pin)) return false;
   const a = Buffer.from(pin);
   const b = Buffer.from(expected);
   return a.length === b.length && timingSafeEqual(a, b);
