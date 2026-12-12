@@ -73,8 +73,13 @@ export async function GET() {
         const usedFromBank = Math.min(availableSurplus, remaining);
         availableSurplus -= usedFromBank;
         remaining -= usedFromBank;
-        if (remaining > 0.0000001) deficits.push({ day: row.day, remaining });
-        if (!row.closedFromBank) row.status = row.day === currentDay ? "today" : "missed";
+        if (remaining > 0.0000001) {
+          deficits.push({ day: row.day, remaining });
+          if (!row.closedFromBank) row.status = row.day === currentDay ? "today" : "missed";
+        } else if (!row.closedFromBank) {
+          // The existing surplus fully covers this missed day immediately.
+          row.status = row.day === currentDay ? "today" : "covered";
+        }
       } else if (!row.closedFromBank) {
         row.status = row.day === currentDay ? "today" : "met";
       }
