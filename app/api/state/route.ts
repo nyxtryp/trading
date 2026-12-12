@@ -58,7 +58,7 @@ export async function GET() {
       const difference = row.pnl - row.targetProfit;
       if (difference < -0.0000001) {
         deficits.push({ day: row.day, remaining: -difference });
-        row.status = "missed";
+        row.status = row.day === currentDay ? "today" : "missed";
       } else {
         row.status = row.day === currentDay ? "today" : "met";
       }
@@ -76,7 +76,7 @@ export async function GET() {
     for (const deficit of deficits) {
       const row = plan[deficit.day - 1];
       row.uncovered = Math.max(0, deficit.remaining);
-      if (row.uncovered <= 0.01) row.status = "covered";
+      if (row.day < currentDay && row.uncovered <= 0.01) row.status = "covered";
     }
 
     const actual = initial + totalPnl;
