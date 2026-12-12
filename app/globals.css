@@ -16,3 +16,6 @@ tr.day-future{color:#8290a5}
 .adjust-button{padding:7px 10px;font-size:10px;white-space:nowrap}td.action-cell{position:relative;overflow:visible}.adjust-inline{position:absolute;right:8px;top:50%;transform:translateY(-50%);z-index:10;display:flex;align-items:center;gap:5px;width:270px;min-width:270px;padding:7px;background:#111827;border:1px solid #426b9b;border-radius:10px;box-shadow:0 8px 24px #0009}.adjust-inline input{flex:1;min-width:0;width:85px;margin:0;padding:7px;font-size:11px}.adjust-inline button{flex-shrink:0;padding:7px 9px;font-size:10px;white-space:nowrap}.adjust-inline .secondary{background:#344258}
 
 .metric.free-days{border-color:#426b9b}.metrics{grid-template-columns:repeat(5,1fr)}@media(max-width:850px){.metrics{grid-template-columns:repeat(2,1fr)}}
+
+.top-actions{display:flex;align-items:center;gap:9px}.logout-button{padding:8px 12px;font-size:11px;background:#26364e;border:1px solid #3b506f}
+.auth-shell{min-height:75vh;display:flex;align-items:center;justify-content:center}.auth-panel{width:100%;max-width:420px;padding:30px}.auth-eyebrow{margin-top:30px}.auth-panel h1{font-size:30px}.auth-panel form{margin-top:24px}.auth-panel .primary{margin-top:8px}
