@@ -53,23 +53,28 @@ export async function GET() {
     // Positive deviations from the daily target cover the oldest missed targets.
     // The allocation is recalculated from the full trade history on every request.
     const deficits: Array<{ day: number; remaining: number }> = [];
+    let availableSurplus = 0;
     for (const row of plan) {
       if (row.day > currentDay) continue;
       const difference = row.pnl - row.targetProfit;
       if (difference < -0.0000001) {
-        deficits.push({ day: row.day, remaining: -difference });
+        let remaining = -difference;
+        const usedFromBank = Math.min(availableSurplus, remaining);
+        availableSurplus -= usedFromBank;
+        remaining -= usedFromBank;
+        if (remaining > 0.0000001) deficits.push({ day: row.day, remaining });
         row.status = row.day === currentDay ? "today" : "missed";
       } else {
         row.status = row.day === currentDay ? "today" : "met";
       }
       if (difference > 0.0000001) {
-        let surplus = difference;
+        availableSurplus += difference;
         for (const deficit of deficits) {
-          if (surplus <= 0.0000001) break;
+          if (availableSurplus <= 0.0000001) break;
           if (deficit.remaining <= 0.0000001) continue;
-          const used = Math.min(surplus, deficit.remaining);
+          const used = Math.min(availableSurplus, deficit.remaining);
           deficit.remaining -= used;
-          surplus -= used;
+          availableSurplus -= used;
         }
       }
     }
