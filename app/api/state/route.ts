@@ -49,8 +49,8 @@ export async function GET() {
       const date = new Date(new Date(s.start_date + "T00:00:00Z").getTime() + i * 86400000).toISOString().slice(0, 10);
       const originalTargetProfit = close - previous;
       const adjustment = data.adjustments.filter(item => item.day === day).reduce((sum, item) => sum + item.amount, 0);
-      const closedFromBank = adjustment >= originalTargetProfit - 0.000001;
-      return { day, date, plannedClose: close, originalTargetProfit, adjustment, targetProfit: Math.max(0, originalTargetProfit - adjustment), closedFromBank, ...(daily[date] || { pnl: 0, count: 0 }), status: "future" as string, uncovered: 0 };
+      const closedFromBank = adjustment >= originalTargetProfit - 0.01;
+      return { day, date, plannedClose: close, originalTargetProfit, adjustment, targetProfit: closedFromBank ? 0 : Math.max(0, originalTargetProfit - adjustment), closedFromBank, ...(daily[date] || { pnl: 0, count: 0 }), status: "future" as string, uncovered: 0 };
     });
 
     // Positive deviations from the daily target cover the oldest missed targets.
