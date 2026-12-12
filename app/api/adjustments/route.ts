@@ -10,7 +10,8 @@ export async function POST(request: Request) {
 
     const body = await request.json();
     const day = Number(body.day);
-    const amount = Number(body.amount);
+    const amountInput = Number(body.amount);
+    const amount = Math.round(amountInput * 100) / 100;
     const s = data.settings;
     const today = moscowDateKey();
     const currentDay = Math.max(1, Math.min(s.duration_days, dayNumber(s.start_date, today)));
@@ -18,7 +19,7 @@ export async function POST(request: Request) {
     if (!Number.isInteger(day) || day < 1 || day > s.duration_days) {
       return NextResponse.json({ error: "Выбран некорректный день плана." }, { status: 400 });
     }
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(amountInput) || amount <= 0) {
       return NextResponse.json({ error: "Укажи сумму корректировки больше нуля." }, { status: 400 });
     }
 
@@ -41,8 +42,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Нельзя снизить цель ниже нуля. Для этого дня осталось: $${remainingTarget.toFixed(2)}.` }, { status: 400 });
     }
 
-    await appendAdjustment({ id: randomUUID(), day, amount: Math.round(amount * 100) / 100, created_at: new Date().toISOString() });
-    return NextResponse.json({ ok: true });
+    const closesDay = amount >= remainingTarget - 0.000001;
+    await appendAdjustment({ id: randomUUID(), day, amount, created_at: new Date().toISOString() });
+    return NextResponse.json({ ok: true, dayClosed: closesDay });
   } catch (error) {
     const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
     return NextResponse.json({ error: message }, { status: 500 });
