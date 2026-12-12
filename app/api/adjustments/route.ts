@@ -38,11 +38,11 @@ export async function POST(request: Request) {
     if (amount > availableBank + 0.000001) {
       return NextResponse.json({ error: `Недостаточно банка. Доступно: $${availableBank.toFixed(2)}.` }, { status: 400 });
     }
-    if (amount > remainingTarget + 0.000001) {
+    if (amount > remainingTarget + 0.01) {
       return NextResponse.json({ error: `Нельзя снизить цель ниже нуля. Для этого дня осталось: $${remainingTarget.toFixed(2)}.` }, { status: 400 });
     }
 
-    const closesDay = amount >= remainingTarget - 0.000001;
+    const closesDay = amount >= remainingTarget - 0.01;
     await appendAdjustment({ id: randomUUID(), day, amount, created_at: new Date().toISOString() });
     return NextResponse.json({ ok: true, dayClosed: closesDay });
   } catch (error) {
