@@ -12,3 +12,5 @@ tr.day-future{color:#8290a5}
 .status-covered{background:#174332;color:#91edc0}
 .status-missed{background:#4a202a;color:#ff9aa3}
 .status-future{background:#202b3c;color:#a6b3c7}
+
+.adjust-button{padding:7px 10px;font-size:10px;white-space:nowrap}.adjust-inline{display:flex;align-items:center;gap:5px;min-width:220px}.adjust-inline input{width:85px;margin:0;padding:7px;font-size:11px}.adjust-inline button{padding:7px 9px;font-size:10px;white-space:nowrap}.adjust-inline .secondary{background:#344258}
