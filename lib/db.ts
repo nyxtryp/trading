@@ -1,4 +1,4 @@
-import { get, put } from "@vercel/blob";
+import { get, list, put } from "@vercel/blob";
 
 export type AppSettings = {
   initial_capital: number;
@@ -20,24 +20,69 @@ export type AppData = {
   trades: ClosedTrade[];
 };
 
-const DATA_PATH = "trading-180-days/state.json";
+const LEGACY_PATH = "trading-180-days/state.json";
+const SETTINGS_PATH = "trading-180-days/settings.json";
+const TRADES_PREFIX = "trading-180-days/trades/";
+
+async function readJsonBlob<T>(pathname: string): Promise<T | null> {
+  const blob = await get(pathname, { access: "private" });
+  if (!blob) return null;
+  const raw = await new Response(blob.stream).text();
+  return JSON.parse(raw) as T;
+}
+
+async function listTradeBlobs(): Promise<ClosedTrade[]> {
+  const found: ClosedTrade[] = [];
+  let cursor: string | undefined;
+
+  do {
+    const page = await list({ prefix: TRADES_PREFIX, limit: 1000, cursor });
+    for (const blob of page.blobs) {
+      const trade = await readJsonBlob<ClosedTrade>(blob.pathname);
+      if (trade && typeof trade.id === "string") found.push(trade);
+    }
+    cursor = page.hasMore ? page.cursor : undefined;
+  } while (cursor);
+
+  return found;
+}
 
 export async function readAppData(): Promise<AppData> {
-  const blob = await get(DATA_PATH, { access: "private" });
-  if (!blob) return { settings: null, trades: [] };
-  const raw = await new Response(blob.stream).text();
-  const parsed = JSON.parse(raw) as Partial<AppData>;
+  const legacy = await readJsonBlob<Partial<AppData>>(LEGACY_PATH);
+  const separateSettings = await readJsonBlob<AppSettings>(SETTINGS_PATH);
+  const separateTrades = await listTradeBlobs();
+
   return {
-    settings: parsed.settings ?? null,
-    trades: Array.isArray(parsed.trades) ? parsed.trades : [],
+    settings: separateSettings ?? legacy?.settings ?? null,
+    trades: [...(Array.isArray(legacy?.trades) ? legacy.trades : []), ...separateTrades],
   };
 }
 
-export async function writeAppData(data: AppData): Promise<void> {
-  await put(DATA_PATH, JSON.stringify(data), {
+export async function initializeSettings(settings: AppSettings): Promise<boolean> {
+  const existing = await readJsonBlob<AppSettings>(SETTINGS_PATH);
+  if (existing) return false;
+
+  try {
+    // No overwrite: concurrent start requests cannot replace the first settings blob.
+    await put(SETTINGS_PATH, JSON.stringify(settings), {
+      access: "private",
+      addRandomSuffix: false,
+      contentType: "application/json",
+    });
+    return true;
+  } catch (error) {
+    // A competing request may have created the immutable settings blob first.
+    const afterRace = await readJsonBlob<AppSettings>(SETTINGS_PATH);
+    if (afterRace) return false;
+    throw error;
+  }
+}
+
+export async function appendTrade(trade: ClosedTrade): Promise<void> {
+  // Each closed trade gets its own immutable blob, preventing read-modify-write data loss.
+  await put(`${TRADES_PREFIX}${trade.id}.json`, JSON.stringify(trade), {
     access: "private",
     addRandomSuffix: false,
-    allowOverwrite: true,
     contentType: "application/json",
   });
 }
