@@ -99,7 +99,9 @@ export async function GET() {
     const actual = initial + totalPnl;
     const target = plannedClose(initial, rate, currentDay);
     const totalAdjustments = data.adjustments.reduce((sum, item) => sum + item.amount, 0);
-    const freeDays = plan.filter(row => row.closedFromBank).length;
+    // Count only prepaid days whose dates have not arrived yet. On the day itself,
+    // the reserve is consumed automatically; the row remains bank_closed and is never charged twice.
+    const freeDays = plan.filter(row => row.closedFromBank && row.day > currentDay).length;
     return NextResponse.json({
       started: true,
       settings: { initialCapital: initial, dailyRate: rate, duration, startDate: s.start_date },
