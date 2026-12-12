@@ -13,6 +13,6 @@ tr.day-future{color:#8290a5}
 .status-missed{background:#4a202a;color:#ff9aa3}
 .status-future{background:#202b3c;color:#a6b3c7}
 
-.adjust-button{padding:7px 10px;font-size:10px;white-space:nowrap}.adjust-inline{display:flex;align-items:center;gap:5px;min-width:220px}.adjust-inline input{width:85px;margin:0;padding:7px;font-size:11px}.adjust-inline button{padding:7px 9px;font-size:10px;white-space:nowrap}.adjust-inline .secondary{background:#344258}
+.adjust-button{padding:7px 10px;font-size:10px;white-space:nowrap}td.action-cell{position:relative;overflow:visible}.adjust-inline{position:absolute;right:8px;top:50%;transform:translateY(-50%);z-index:10;display:flex;align-items:center;gap:5px;width:270px;min-width:270px;padding:7px;background:#111827;border:1px solid #426b9b;border-radius:10px;box-shadow:0 8px 24px #0009}.adjust-inline input{flex:1;min-width:0;width:85px;margin:0;padding:7px;font-size:11px}.adjust-inline button{flex-shrink:0;padding:7px 9px;font-size:10px;white-space:nowrap}.adjust-inline .secondary{background:#344258}
 
 .metric.free-days{border-color:#426b9b}.metrics{grid-template-columns:repeat(5,1fr)}@media(max-width:850px){.metrics{grid-template-columns:repeat(2,1fr)}}
