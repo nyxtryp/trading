@@ -30,11 +30,15 @@ export async function GET() {
     const daily: Record<string, { pnl: number; count: number }> = {};
     let totalPnl = 0;
     for (const trade of data.trades) {
-      if (moscowKey(trade.traded_at) < s.start_date) continue;
-      totalPnl += Number(trade.pnl);
+      const timestamp = new Date(trade.traded_at).getTime();
+      if (!Number.isFinite(timestamp)) continue;
       const key = moscowKey(trade.traded_at);
+      if (key < s.start_date) continue;
+      const pnl = Number(trade.pnl);
+      if (!Number.isFinite(pnl)) continue;
+      totalPnl += pnl;
       if (!daily[key]) daily[key] = { pnl: 0, count: 0 };
-      daily[key].pnl += Number(trade.pnl);
+      daily[key].pnl += pnl;
       daily[key].count += 1;
     }
 
@@ -51,7 +55,7 @@ export async function GET() {
     return NextResponse.json({
       started: true,
       settings: { initialCapital: initial, dailyRate: rate, duration, startDate: s.start_date },
-      today, currentDay: rawDay, actualCapital: actual, plannedCapital: target,
+      today, currentDay, actualCapital: actual, plannedCapital: target,
       bank: Math.max(0, actual - target), lag: Math.max(0, target - actual),
       totalPnl, todayPnl: daily[today]?.pnl || 0, todayTrades: daily[today]?.count || 0,
       finished: rawDay > duration, plan, trades,
