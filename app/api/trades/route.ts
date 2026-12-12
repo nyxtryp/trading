@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
-import { readAppData, writeAppData } from "@/lib/db";
+import { appendTrade, readAppData } from "@/lib/db";
 import { moscowDateKey } from "@/lib/plan";
 
 const dateKey = (date: Date) => new Intl.DateTimeFormat("en-CA", {
@@ -13,6 +13,9 @@ export async function POST(request: Request) {
     if (!data.settings) return NextResponse.json({ error: "Сначала запусти план." }, { status: 409 });
 
     const body = await request.json();
+    if (body.pnl === null || body.pnl === undefined || (typeof body.pnl === "string" && body.pnl.trim() === "")) {
+      return NextResponse.json({ error: "Введи результат закрытой сделки." }, { status: 400 });
+    }
     const pnl = Number(body.pnl);
     if (!Number.isFinite(pnl) || Math.abs(pnl) > 100000000) {
       return NextResponse.json({ error: "Некорректный результат сделки." }, { status: 400 });
@@ -29,7 +32,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Дата сделки должна быть в периоде действующего плана и не находиться в будущем." }, { status: 400 });
     }
 
-    data.trades.push({
+    await appendTrade({
       id: randomUUID(),
       traded_at: tradedAt.toISOString(),
       pnl: Math.round(pnl * 100) / 100,
@@ -37,7 +40,6 @@ export async function POST(request: Request) {
       note: typeof body.note === "string" ? body.note.trim().slice(0, 500) || null : null,
     });
 
-    await writeAppData(data);
     return NextResponse.json({ ok: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "UNKNOWN_ERROR";
