@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 import { appendTrade, readAppData } from "@/lib/db";
 import { moscowDateKey } from "@/lib/plan";
 
+import { isAuthenticated } from "@/lib/auth";
 const dateKey = (date: Date) => new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit",
 }).format(date);
 
 export async function POST(request: Request) {
+  if (!isAuthenticated(request)) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   try {
     const data = await readAppData();
     if (!data.settings) return NextResponse.json({ error: "Сначала запусти план." }, { status: 409 });
