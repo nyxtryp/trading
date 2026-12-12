@@ -28,8 +28,10 @@ export async function POST(request: Request) {
 
     const day = dateKey(tradedAt);
     const today = moscowDateKey();
-    if (day < data.settings.start_date || day > today) {
-      return NextResponse.json({ error: "Дата сделки должна быть в периоде действующего плана и не находиться в будущем." }, { status: 400 });
+    const startMs = new Date(data.settings.start_date + "T00:00:00Z").getTime();
+    const lastPlanDate = new Date(startMs + (data.settings.duration_days - 1) * 86400000).toISOString().slice(0, 10);
+    if (day < data.settings.start_date || day > today || day > lastPlanDate) {
+      return NextResponse.json({ error: `Дата сделки должна быть внутри плана: ${data.settings.start_date} — ${lastPlanDate}, и не находиться в будущем.` }, { status: 400 });
     }
 
     await appendTrade({
