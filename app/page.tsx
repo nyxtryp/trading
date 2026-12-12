@@ -57,7 +57,7 @@ export default function Home() {
   const currentDay = data?.currentDay || 0;
 
   if (loading) return <main className="shell"><div className="loading">Загружаю приложение…</div></main>;
-  if (data?.error === "DATABASE_URL_NOT_CONFIGURED") return <main className="shell"><header className="top"><div className="brand">TRADING <span>180 DAYS</span></div></header><section className="panel"><h1>База данных не подключена</h1><p>Приложение уже собрано. Для хранения плана и сделок подключи Neon Postgres к проекту Vercel и добавь переменную DATABASE_URL.</p></section></main>;
+  if (data?.error === "BLOB_READ_WRITE_TOKEN_NOT_CONFIGURED") return <main className="shell"><header className="top"><div className="brand">TRADING <span>180 DAYS</span></div></header><section className="panel"><h1>База данных не подключена</h1><p>Приложение уже собрано. К приватному хранилищу Vercel Blob не подключена переменная BLOB_READ_WRITE_TOKEN. Проверь подключение хранилища в настройках проекта Vercel.</p></section></main>;
   if (data?.error) return <main className="shell"><section className="panel"><h1>Ошибка</h1><p>{data.error}</p><button onClick={refresh}>Повторить</button></section></main>;
 
   return <main className="shell">
