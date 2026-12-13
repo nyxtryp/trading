@@ -1,7 +1,5 @@
 "use client";
-
 import { useEffect, useState } from "react";
-
 type Candidate = {
   symbol: string; price: number; change24h: number; quoteVolume24h: number;
   volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number;
@@ -13,11 +11,7 @@ type Candidate = {
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number;
 };
-type ScanResult = {
-  checkedAt: string; source: string; universeSize: number; scannedCount: number;
-  requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number;
-  candidates: Candidate[]; limitations: string[]; error?: string;
-};
+type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; candidates: Candidate[]; limitations: string[]; error?: string };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
@@ -36,7 +30,6 @@ const isCurrentCandidate = (x: unknown): x is SavedCandidate => {
     typeof c.volumeRatio1m === "number" && typeof c.volumeRatio5m === "number" &&
     typeof c.volumeRatio15m === "number" && typeof c.timeframeStatus === "object" && !!c.timeframeStatus;
 };
-
 export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -45,7 +38,6 @@ export default function CoinSearchPage() {
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
-
   useEffect(() => {
     try {
       const saved = localStorage.getItem(HISTORY_KEY);
@@ -59,7 +51,9 @@ export default function CoinSearchPage() {
       }
     } catch { /* ignore invalid local history */ }
   }, []);
-
+  useEffect(() => {
+    setResult(current => current ? { ...current, candidates: detections } : current);
+  }, [detections]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       setDetections(current => {
@@ -70,7 +64,6 @@ export default function CoinSearchPage() {
     }, 30000);
     return () => window.clearInterval(timer);
   }, []);
-
   async function scan() {
     setLoading(true); setError("");
     try {
@@ -96,7 +89,6 @@ export default function CoinSearchPage() {
     } catch (e) { setError(e instanceof Error ? e.message : "Ошибка соединения"); }
     finally { setLoading(false); }
   }
-
   return <main className="shell">
     <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее обнаружение пампов · Binance Futures · LONG only</div></div><div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div></header>
     <section className="panel coin-intro">
