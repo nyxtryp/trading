@@ -1,5 +1,16 @@
 import { Redis } from "@upstash/redis";
 
+function decodeRedisResult<T>(value: unknown): T | null {
+  if (value === null || value === undefined || value === false) return null;
+  if (typeof value === "string") {
+    if (!value) return null;
+    return JSON.parse(value) as T;
+  }
+  if (Array.isArray(value) && value.length === 1) return decodeRedisResult<T>(value[0]);
+  if (typeof value === "object") return value as T;
+  throw new Error("Unexpected Redis response type");
+}
+
 export type BaselineSample = {
   symbol: string;
   volume1m: number;
@@ -195,8 +206,7 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
   args[2] = count;
   if (!count) return {};
   const rawResult: unknown = await redis.eval(STATS_SCRIPT, [KEY], args);
-  const raw = typeof rawResult === "string" ? rawResult : Array.isArray(rawResult) ? rawResult[0] : rawResult;
-  return raw ? JSON.parse(String(raw)) as Record<string, BaselineStats> : {};
+  return decodeRedisResult<Record<string, BaselineStats>>(rawResult) ?? {};
 }
 
 export async function getBaselineSummary() {
@@ -229,15 +239,19 @@ export async function getBaselineSummary() {
       readySymbols = ready,
       minSamplesPerSymbol = minCount or 0,
       maxSamplesPerSymbol = maxCount,
-      oldestSampleAt = oldest and os.date("!%Y-%m-%dT%H:%M:%SZ", oldest / 1000) or nil,
-      newestSampleAt = newest and os.date("!%Y-%m-%dT%H:%M:%SZ", newest / 1000) or nil
+      oldestSampleAt = oldest,
+      newestSampleAt = newest
     })
   `;
   const result: unknown = await redis.eval(script, [KEY], []);
-  const raw = typeof result === "string" ? result : Array.isArray(result) ? result[0] : result;
-  return raw ? JSON.parse(String(raw)) as {
+  const summary = decodeRedisResult<{
     symbols: number; samples: number; readySymbols: number;
     minSamplesPerSymbol: number; maxSamplesPerSymbol: number;
-    oldestSampleAt: string | null; newestSampleAt: string | null;
+    oldestSampleAt: number | null; newestSampleAt: number | null;
+  }>(result);
+  return summary ? {
+    ...summary,
+    oldestSampleAt: summary.oldestSampleAt === null ? null : new Date(summary.oldestSampleAt).toISOString(),
+    newestSampleAt: summary.newestSampleAt === null ? null : new Date(summary.newestSampleAt).toISOString(),
   } : { symbols: 0, samples: 0, readySymbols: 0, minSamplesPerSymbol: 0, maxSamplesPerSymbol: 0, oldestSampleAt: null, newestSampleAt: null };
 }
