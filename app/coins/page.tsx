@@ -138,9 +138,10 @@ export default function CoinSearchPage() {
           return <article className="panel coin-card" key={coin.symbol}>
             <div className="coin-card-top">
               <div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div>
-              <div className="coin-status" data-ready={actionable}>{actionable ? "Есть признаки LONG" : "Наблюдение"}</div>
+              <div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-ready={actionable}>{actionable ? "LONG-кандидат" : "Наблюдение"}</div></div>
             </div>
             <div className="coin-quick-stats"><div><span>Объём 5m</span><b>{coin.volumeRatio.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div><div><span>Импульс 5m</span><b>{pct(coin.change5m)}</b></div></div>
+            <div className="coin-age-line">В списке: {('firstSeen' in coin) ? ageLabel((coin as SavedCandidate).firstSeen) : 'сейчас'} · Последнее обнаружение: {('lastSeen' in coin) ? ageLabel((coin as SavedCandidate).lastSeen) + ' назад' : 'сейчас'}</div>
             <details className="coin-details"><summary>Подробности и LONG-сценарий</summary><div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
             <div className="coin-stats">
               <div><span>Объём / норма 5m</span><b className={coin.volumeRatio >= 2 ? "positive" : ""}>{coin.volumeRatio.toFixed(2)}×</b></div>
@@ -162,7 +163,7 @@ export default function CoinSearchPage() {
                 <div><span>Цель +1%</span><b className="positive">${money(coin.target)}</b></div>
               </div> : <p>Пока нет достаточного подтверждения для входа. Следи за удержанием поддержки или пробоем сопротивления с покупателями.</p>}
             </div>
-            <div className="coin-age-line">В списке: {('firstSeen' in coin) ? ageLabel((coin as SavedCandidate).firstSeen) : 'сейчас'} · Последнее обнаружение: {('lastSeen' in coin) ? ageLabel((coin as SavedCandidate).lastSeen) + ' назад' : 'сейчас'}</div>
+
             </details>
             <div className="coin-card-bottom"><span>Сила аномалии: {coin.score}/100</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
           </article>;
