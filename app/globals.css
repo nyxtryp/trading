@@ -32,3 +32,57 @@ tr.day-future{color:#8290a5}
 .generate-button{max-width:340px}.copy-button{padding:10px 13px;font-size:11px;white-space:nowrap}.prompt-area,.result-area{display:block;width:100%;resize:vertical;background:#0a1220;border:1px solid #30415b;border-radius:10px;padding:14px;color:var(--text);font:12px/1.6 Arial,Helvetica,sans-serif}
 .save-result-button{max-width:260px;margin-top:12px}.history-list{margin-top:18px}.history-item{padding:15px 0;border-top:1px solid var(--line)}.history-head{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:11px;color:#c5d2e7}.history-item p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:10px 0 0}.delete-button{padding:6px 9px;font-size:10px;background:#344258}
 @media(max-width:600px){.signal-grid,.coin-controls{grid-template-columns:1fr}.coin-intro{padding:18px}.coin-settings .section-head{align-items:flex-start;flex-direction:column}.copy-button{width:100%}.generate-button,.save-result-button{max-width:none}.nav-link{font-size:10px;padding:8px}}
+
+
+/* One-click Binance Futures scanner */
+.scanner-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:22px 0 18px}
+.scanner-summary>div{background:#0b1220;border:1px solid var(--line);border-radius:11px;padding:13px}
+.scanner-summary b{display:block;color:#eaf2ff;font-size:19px}
+.scanner-summary span{display:block;color:var(--muted);font-size:10px;margin-top:5px;line-height:1.4}
+.scan-button{max-width:340px;min-height:50px;font-size:15px;display:flex;align-items:center;justify-content:center;gap:10px}
+.scan-button>span:first-child{font-size:20px}
+.scan-foot{font-size:11px;color:var(--muted);margin-top:11px}
+.scan-error{margin-top:14px;padding:12px;border:1px solid #7a3540;background:#351a22;color:#ffadb5;border-radius:10px;font-size:12px}
+.scan-loading{display:flex;align-items:center;flex-direction:column;text-align:center;gap:12px;margin-top:15px;padding:35px}
+.scan-loading span{font-size:12px;color:var(--muted)}
+.spinner{display:inline-block;width:16px;height:16px;border:2px solid #ffffff55;border-top-color:#fff;border-radius:50%;animation:scan-spin .8s linear infinite}
+.spinner.large{width:30px;height:30px;border:3px solid #31435f;border-top-color:var(--green)}
+@keyframes scan-spin{to{transform:rotate(360deg)}}
+.scan-result-head{display:flex;align-items:center;justify-content:space-between;margin:25px 2px 14px;gap:15px}
+.scan-result-head h2{font-size:23px;margin-top:6px}
+.scan-result-head p{font-size:11px;margin:5px 0 0}
+.result-count{min-width:80px;text-align:center;padding:11px 15px;border:1px solid #286b56;border-radius:12px;background:#10271f}
+.result-count b{display:block;color:var(--green);font-size:25px}
+.result-count span{font-size:10px;color:#a8c9b9}
+.coin-results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}
+.coin-card{padding:18px;min-width:0}
+.coin-card-top,.coin-name,.coin-card-bottom,.coin-levels,.trade-plan-title{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.coin-name{justify-content:flex-start}
+.coin-rank{width:27px;height:27px;display:grid;place-items:center;background:#24354e;border-radius:8px;color:#a9c7f6;font-size:11px;font-weight:800}
+.coin-name h3{margin:0;font-size:19px}.coin-name h3 small{font-size:11px;color:var(--muted);font-weight:500}.coin-price{display:block;margin-top:4px;font-size:13px;color:#c5d2e7}
+.coin-status{font-size:10px;padding:7px 9px;border-radius:30px;background:#332b1c;color:#f5c77a;white-space:nowrap}
+.coin-status[data-ready="true"]{background:#123b2d;color:#65dfa9}
+.coin-signal-list{display:flex;flex-direction:column;gap:5px;margin:15px 0;padding:11px;background:#0b1220;border-radius:9px}
+.coin-signal-list span{font-size:11px;color:#c7d5e8;line-height:1.4}
+.coin-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 8px;padding:4px 0 13px;border-bottom:1px solid var(--line)}
+.coin-stats>div span,.coin-levels>div span{display:block;color:var(--muted);font-size:9px;line-height:1.35}
+.coin-stats>div b,.coin-levels>div b{display:block;margin-top:5px;font-size:12px;overflow-wrap:anywhere}
+.coin-levels{justify-content:flex-start;gap:15px;padding:13px 0}
+.coin-levels>div{flex:1;min-width:0}
+.coin-trade-plan{padding:12px;background:#0b1220;border:1px solid #263a55;border-radius:10px}
+.trade-plan-title{justify-content:flex-start;flex-wrap:wrap;font-size:11px;font-weight:800;color:#dce9ff}
+.trade-plan-title small{font-weight:400;font-size:10px;color:var(--muted)}
+.coin-trade-plan p{font-size:11px;margin:8px 0 0;line-height:1.5}
+.trade-levels{padding-bottom:0}
+.coin-card-bottom{margin-top:13px;font-size:10px;color:var(--muted)}
+.coin-card-bottom a{color:#9bc0ff;text-decoration:none}
+.empty-result{margin-bottom:15px}
+.empty-result b{font-size:15px}.empty-result p{font-size:12px;margin-bottom:0}
+.scan-notes,.scan-history{margin-top:15px}
+.scan-notes p{font-size:11px;margin:8px 0}
+.scan-notes>small{font-size:10px}
+.history-clear{padding:7px 10px;background:#26364e;font-size:10px}
+.history-row{display:grid;grid-template-columns:1.2fr .6fr 1.4fr;gap:10px;padding:11px 0;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}
+.history-row b{color:#c8d6ea}
+@media(max-width:850px){.coin-results{grid-template-columns:1fr}}
+@media(max-width:600px){.scanner-summary{gap:6px}.scanner-summary>div{padding:10px}.scanner-summary b{font-size:16px}.scanner-summary span{font-size:9px}.scan-button{max-width:none;width:100%}.scan-result-head h2{font-size:20px}.coin-card{padding:15px}.coin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.history-row{grid-template-columns:1fr .5fr}.history-row span:last-child{grid-column:1/-1}}
