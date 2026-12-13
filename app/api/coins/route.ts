@@ -139,7 +139,8 @@ export async function GET() {
     const allowed = new Map(exchange.symbols
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => [s.symbol, s]));
-    const valid = tickers.filter(t => allowed.has(t.symbol) && number(t.quoteVolume) >= 200_000);
+    const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT", "USDEUSDT", "USDSUSDT", "USTCUSDT"]);
+    const valid = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && number(t.quoteVolume) >= 200_000);
     const volumeLeaders = [...valid].sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 200);
     const momentumLeaders = [...valid].sort((a, b) => number(b.priceChangePercent) - number(a.priceChangePercent)).slice(0, 110);
     const recentlyListed = [...valid].filter(t => {
@@ -197,6 +198,8 @@ export async function GET() {
       const bearish = item.change1m <= -1.2 || item.change5m <= -1.8 ||
         (item.change1m <= -0.45 && item.takerBuyRatio < 0.44) ||
         (item.change5m <= -0.8 && item.takerBuyRatio < 0.46) ||
+        (item.change15m <= -0.65 && item.takerBuyRatio < 0.49) ||
+        (item.change1h <= -1.2 && item.change15m < 0 && item.takerBuyRatio < 0.5) ||
         (item.price < item.support * 0.997 && item.takerBuyRatio < 0.48 && item.change5m < 0) ||
         (item.takerBuyRatio < 0.44 && item.change5m < 0 && item.change15m < 0);
       const signals: string[] = [];
@@ -251,7 +254,7 @@ export async function GET() {
       unavailableCount: Math.max(0, universe.length - processedCount), candidates: candidates.slice(0, 80),
       socialFeedCount: socialMap.size,
       limitations: [
-        "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit.",
+        "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
         "Для подсчёта реальных упоминаний, авторов и скорости обсуждений нужны доступы к API социальных платформ; Reddit Data API требует OAuth, X API имеет ограничения доступа.",
         "Сканируется расширенный динамический список: лидеры оборота, положительной динамики и недавно добавленные фьючерсные контракты. Это шире прежних 120 монет, но не абсолютно все контракты.",
         "Сравнение объёма использует медиану предыдущих свечей той же монеты. Дополнительно измеряется устойчивое ускорение последних 15 минут и изменение цены за 3 часа — это помогает увидеть плавный разгон.",
