@@ -86,3 +86,23 @@ tr.day-future{color:#8290a5}
 .history-row b{color:#c8d6ea}
 @media(max-width:850px){.coin-results{grid-template-columns:1fr}}
 @media(max-width:600px){.scanner-summary{gap:6px}.scanner-summary>div{padding:10px}.scanner-summary b{font-size:16px}.scanner-summary span{font-size:9px}.scan-button{max-width:none;width:100%}.scan-result-head h2{font-size:20px}.coin-card{padding:15px}.coin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.history-row{grid-template-columns:1fr .5fr}.history-row span:last-child{grid-column:1/-1}}
+
+
+/* Compact cards for the Binance coin scanner */
+.coin-card{padding:12px 14px}
+.coin-name h3{font-size:17px}
+.coin-card-top{gap:8px}
+.coin-signal-list{margin:9px 0;padding:9px}
+.coin-stats{gap:7px 6px;padding-bottom:9px}
+.coin-levels{padding:9px 0;gap:8px}
+.coin-trade-plan{padding:9px}
+.coin-trade-plan p{font-size:10px}
+.coin-details{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+.coin-details summary{cursor:pointer;color:#9bc0ff;font-size:10px;font-weight:700}
+.coin-age-line{font-size:9px;color:var(--muted);padding:8px 0 0}
+.coin-card-bottom{margin-top:8px;font-size:9px}
+@media(max-width:600px){
+  .coin-card{padding:11px}
+  .coin-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .coin-age-line{font-size:8px}
+}
