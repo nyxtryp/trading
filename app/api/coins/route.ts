@@ -64,9 +64,9 @@ export async function GET() {
       .map(s => s.symbol));
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
     const universe = tickers
-      .filter(t => allowed.has(t.symbol) && number(t.quoteVolume) >= 3_000_000)
+      .filter(t => allowed.has(t.symbol) && number(t.quoteVolume) >= 1_000_000)
       .sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume))
-      .slice(0, 65);
+      .slice(0, 120);
 
     const scanned = await pool(universe, 8, async ticker => {
       const [klines, oi] = await Promise.all([
