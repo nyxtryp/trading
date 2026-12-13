@@ -21,6 +21,9 @@ export async function POST(request: Request) {
     if (!Number.isInteger(day) || day < 1 || day > s.duration_days) {
       return NextResponse.json({ error: "Выбран некорректный день плана." }, { status: 400 });
     }
+    if (day < currentDay) {
+      return NextResponse.json({ error: "Прошедший день уже закрыт. Корректировать можно только сегодняшний или будущие дни." }, { status: 409 });
+    }
     if (!Number.isFinite(amountInput) || amount <= 0) {
       return NextResponse.json({ error: "Укажи сумму корректировки больше нуля." }, { status: 400 });
     }
