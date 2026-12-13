@@ -176,13 +176,14 @@ export async function GET() {
     let processedCount = 0;
     const raw = await pool(universe, 24, async ticker => {
       const symbol = ticker.symbol;
-      const [m1, m5, m15, h1, h4, trades] = await Promise.all([
+      const [m1, m5, m15, h1, h4, trades, oi] = await Promise.all([
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`),
         getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`).catch(() => []),
+        getJson<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
       processedCount++;
@@ -194,6 +195,7 @@ export async function GET() {
       const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1), change3h = returnPct(h1, 3);
       const takerBuyRatio = aggregateBuyRatio(m5), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
+      const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0 ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
       const closed5 = closedCandles(m5);
       const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
@@ -208,18 +210,12 @@ export async function GET() {
       const compressionSetup = compression1h <= 0.5 && compression4h <= 0.5;
       const earlyAcceleration = change1h >= 0.7 && change15m > 0.1 && (v5 >= 1.15 || takerBuyRatio >= 0.53);
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
-        sustainedRise || smoothTrend || steadyRise || earlyAcceleration || largeBuyActivity || compressionSetup || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
+        sustainedRise || smoothTrend || steadyRise || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
       if (!anomaly && symbol !== "EDENUSDT") return null;
-      return { ticker, symbol, price, funding, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly };
+      return { ticker, symbol, price, funding, oiChange1h, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly };
     });
-    const preliminary = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
-    const withOi = await pool(preliminary, 18, async item => {
-      const oi = await getJson<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${item.symbol}&period=5m&limit=13`).catch(() => []);
-      const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0
-        ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
-      return { ...item, oiChange1h };
-    });
+    const withOi = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     const edenDebug = withOi.find(item => item.symbol === "EDENUSDT") ?? null;
     const candidates: Candidate[] = withOi.filter(item => item.anomaly).map(item => {
       const bearish = item.change1m <= -1.2 || item.change5m <= -1.8 ||
@@ -281,10 +277,22 @@ export async function GET() {
     });
     const stagePriority = (stage: Candidate["stage"]) => stage === "early" ? 0 : stage === "pre-pump" ? 1 : stage === "impulse" ? 2 : stage === "extended" ? 3 : 4;
     candidates.sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score);
+    const buckets = {
+      early: candidates.filter(x => x.stage === "early").slice(0, 35),
+      prePump: candidates.filter(x => x.stage === "pre-pump").slice(0, 20),
+      impulse: candidates.filter(x => x.stage === "impulse").slice(0, 15),
+      extended: candidates.filter(x => x.stage === "extended").slice(0, 15),
+      bearish: candidates.filter(x => x.stage === "bearish").slice(0, 10),
+    };
+    const picked = new Set([...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.extended, ...buckets.bearish].map(x => x.symbol));
+    const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.extended, ...buckets.bearish,
+      ...candidates.filter(x => !picked.has(x.symbol)).sort((a, b) => b.score - a.score).slice(0, 15)]
+      .sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score).slice(0, 100);
     return NextResponse.json({
       checkedAt, source: "Binance USDⓈ-M Futures + free DexScreener discovery feeds",
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
-      unavailableCount: Math.max(0, universe.length - processedCount), candidates: candidates.slice(0, 80),
+      totalCandidateCount: candidates.length, hiddenCandidateCount: Math.max(0, candidates.length - selectedCandidates.length),
+      unavailableCount: Math.max(0, universe.length - processedCount), candidates: selectedCandidates,
       socialFeedCount: socialMap.size,
       diagnostics: { edenInExchangeInfo: allowed.has("EDENUSDT"), edenInTicker24h: tickers.some(t => t.symbol === "EDENUSDT"), edenInUniverse: universe.some(t => t.symbol === "EDENUSDT"), eden: edenDebug ? { anomaly: edenDebug.anomaly, price: edenDebug.price, change24h: number(edenDebug.ticker.priceChangePercent), change3h: round(edenDebug.change3h), change1h: round(edenDebug.change1h), change15m: round(edenDebug.change15m), volume1m: round(edenDebug.v1, 2), volume5m: round(edenDebug.v5, 2), volume15m: round(edenDebug.v15, 2), sustainedVolumeRatio: round(edenDebug.sustainedVolumeRatio, 2), takerBuyRatio: round(edenDebug.takerBuyRatio, 4), oiChange1h: edenDebug.oiChange1h === null ? null : round(edenDebug.oiChange1h), socialScore: edenDebug.social.score, largeTradeCount: edenDebug.largeTradeCount, largeTradeVolumeRatio: round(edenDebug.largeTradeVolumeRatio, 3), largeBuyShare: round(edenDebug.largeBuyShare, 3), compression1h: round(edenDebug.compression1h, 2), compression4h: round(edenDebug.compression4h, 2) } : null },
       limitations: [
