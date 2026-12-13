@@ -14,78 +14,13 @@ type Candidate = {
 };
 type BaselineSample = { symbol: string; price: number; volume1m: number; volume5m: number; volume15m: number; sustainedVolume: number; oiChange1h: number | null; takerBuyRatio: number; change1h: number; socialScore: number; largeBuyShare: number | null };
 type BaselineStats = { count: number; score: number; relativeVolume1m: number | null; relativeVolume5m: number | null; relativeVolume15m: number | null; signals: string[] };
-type BaselineRecord = { symbol: string; samples: number[][] };
 type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
 const HISTORY_KEY = "trading180-coin-scan-history";
 const DETECTION_TTL = 2 * 60 * 60 * 1000;
-const BASELINE_DB = "trading180-coin-baselines";
-const BASELINE_STORE = "symbols";
-const BASELINE_WINDOW = 7 * 24 * 60 * 60 * 1000;
 const BASELINE_INTERVAL = 15 * 60 * 1000;
-function openBaselineDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(BASELINE_DB, 1);
-    request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(BASELINE_STORE)) request.result.createObjectStore(BASELINE_STORE, { keyPath: "symbol" }); };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error);
-  });
-}
-function medianOf(values: number[]) {
-  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
-  if (!sorted.length) return 0;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
-async function updateRollingBaselines(samples: BaselineSample[], checkedAt: string): Promise<Map<string, BaselineStats>> {
-  const output = new Map<string, BaselineStats>();
-  if (typeof indexedDB === "undefined" || !samples.length) return output;
-  const db = await openBaselineDb();
-  const now = Date.parse(checkedAt);
-  const bucket = Math.floor(now / BASELINE_INTERVAL) * BASELINE_INTERVAL;
-  const cutoff = now - BASELINE_WINDOW;
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(BASELINE_STORE, "readwrite");
-    const store = tx.objectStore(BASELINE_STORE);
-    for (const sample of samples) {
-      const request = store.get(sample.symbol);
-      request.onsuccess = () => {
-        const record = (request.result as BaselineRecord | undefined) ?? { symbol: sample.symbol, samples: [] };
-        const prior = record.samples.filter(row => row[0] >= cutoff && row[0] < bucket);
-        const count = prior.length;
-        const med = (index: number) => medianOf(prior.map(row => Number(row[index])));
-        const m1 = med(1), m5 = med(2), m15 = med(3), sustained = med(4), oi = med(5), buy = med(6), social = med(8);
-        const r1 = m1 > 0 ? sample.volume1m / m1 : null;
-        const r5 = m5 > 0 ? sample.volume5m / m5 : null;
-        const r15 = m15 > 0 ? sample.volume15m / m15 : null;
-        const signals: string[] = [];
-        let score = 0;
-        if (count >= 24) {
-          if (r1 !== null && r1 >= 2.2 && sample.volume1m >= 1.5) { score += 4; signals.push(`Объём 1m в ${r1.toFixed(1)}× выше собственной нормы за ${count} замеров`); }
-          if (r5 !== null && r5 >= 2 && sample.volume5m >= 1.4) { score += 5; signals.push(`Объём 5m в ${r5.toFixed(1)}× выше собственной нормы`); }
-          if (r15 !== null && r15 >= 1.8 && sample.volume15m >= 1.3) { score += 4; signals.push(`Объём 15m в ${r15.toFixed(1)}× выше собственной нормы`); }
-          if (sustained > 0 && sample.sustainedVolume >= sustained * 1.8 && sample.sustainedVolume >= 1.2) { score += 4; signals.push("Устойчивый разгон объёма необычен для этой монеты"); }
-          if (sample.oiChange1h !== null && sample.oiChange1h >= Math.max(0.8, oi + 0.5) && sample.change1h > 0) { score += 3; signals.push("Приток OI сильнее собственной 7-дневной нормы при росте цены"); }
-          if (sample.takerBuyRatio >= Math.max(0.56, buy + 0.04)) { score += 3; signals.push("Покупательская активность выше собственной нормы"); }
-          if (sample.socialScore >= social + 3 && sample.socialScore >= 4) { score += 2; signals.push("DEX social-активность выше собственной нормы"); }
-          if (sample.largeBuyShare !== null && sample.largeBuyShare >= 0.7) { score += 2; signals.push("В выборке крупных сделок преобладают покупки"); }
-        }
-        const nextSamples = [...record.samples.filter(row => row[0] >= cutoff)];
-        if (!nextSamples.length || nextSamples[nextSamples.length - 1][0] !== bucket) {
-          nextSamples.push([bucket, sample.volume1m, sample.volume5m, sample.volume15m, sample.sustainedVolume, sample.oiChange1h ?? -999, sample.takerBuyRatio, sample.change1h, sample.socialScore, sample.largeBuyShare ?? -1]);
-        }
-        record.samples = nextSamples;
-        store.put(record);
-        output.set(sample.symbol, { count, score: Math.min(20, score), relativeVolume1m: r1, relativeVolume5m: r5, relativeVolume15m: r15, signals });
-      };
-    }
-    tx.oncomplete = () => { db.close(); resolve(output); };
-    tx.onerror = () => { db.close(); reject(tx.error); };
-    tx.onabort = () => { db.close(); reject(tx.error); };
-  });
-}
 const money = (n: number) => n >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 4 }) : n >= 1 ? n.toFixed(4) : n.toPrecision(5);
 const pct = (n: number | null, digits = 2) => n === null ? "Нет данных" : `${n > 0 ? "+" : ""}${n.toFixed(digits)}%`;
 const fundingPct = (n: number | null) => n === null ? "Нет данных" : `${(n * 100).toFixed(4)}%`;
@@ -109,6 +44,8 @@ export default function CoinSearchPage() {
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
   const detectionsRef = useRef<SavedCandidate[]>([]);
   const scanBusy = useRef(false);
+  const baselineStatsRef = useRef<Record<string, BaselineStats>>({});
+  const baselineFetchedAt = useRef(0);
 
   useEffect(() => {
     try {
@@ -146,10 +83,23 @@ export default function CoinSearchPage() {
       const data = await response.json() as ScanResult;
       if (!response.ok) throw new Error(data.error || "Не удалось выполнить поиск");
       setLastRun(data.checkedAt);
-      let baselineStats = new Map<string, BaselineStats>();
-      try { baselineStats = await updateRollingBaselines(data.baselineSamples ?? [], data.checkedAt); } catch { /* browser storage may be unavailable; ordinary scan still works */ }
+      if (Date.now() - baselineFetchedAt.current >= BASELINE_INTERVAL) {
+        try {
+          const baselineResponse = await fetch("/api/coins/baseline", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ checkedAt: data.checkedAt, samples: data.baselineSamples ?? [] }),
+            cache: "no-store",
+          });
+          if (baselineResponse.ok) {
+            const baselineData = await baselineResponse.json() as { stats?: Record<string, BaselineStats> };
+            baselineStatsRef.current = baselineData.stats ?? {};
+            baselineFetchedAt.current = Date.now();
+          }
+        } catch { /* the live scan remains available if baseline storage is temporarily unavailable */ }
+      }
       const currentCandidates = data.candidates.map(candidate => {
-        const stats = baselineStats.get(candidate.symbol);
+        const stats = baselineStatsRef.current[candidate.symbol];
         return stats ? { ...candidate, score: Math.min(100, candidate.score + stats.score), personalBaselineScore: stats.score, baselineSamples: stats.count, relativeVolume1m: stats.relativeVolume1m, relativeVolume5m: stats.relativeVolume5m, relativeVolume15m: stats.relativeVolume15m, baselineSignals: stats.signals } : candidate;
       });
       const previous = new Map(detectionsRef.current.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
@@ -162,7 +112,7 @@ export default function CoinSearchPage() {
       detectionsRef.current = merged;
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
-      setResult({ ...data, currentCandidateCount: currentCandidates.length, candidates: merged, limitations: [...data.limitations, "Личная 7-дневная норма рассчитывается локально в IndexedDB этого браузера: сохраняется один срез на монету каждые 15 минут, только пока страница открыта. Для устойчивой оценки нужно минимум 24 замера (около 6 часов); до этого персональный бонус не применяется. Данные не отправляются на сервер и не синхронизируются между устройствами."] });
+      setResult({ ...data, currentCandidateCount: currentCandidates.length, candidates: merged, limitations: [...data.limitations, "Личная 7-дневная норма хранится на сервере в Upstash Redis и собирается Vercel Schedules каждые 15 минут независимо от открытого браузера. Персональный бонус применяется после 24 замеров (около 6 часов)."] });
       const item: HistoryItem = { id: data.checkedAt, checkedAt: data.checkedAt, count: data.candidates.length, top: data.candidates.slice(0, 5).map(x => x.symbol) };
       setHistory(current => {
         const next = [item, ...current.filter(x => x.id !== item.id)].slice(0, 20);
@@ -183,10 +133,10 @@ export default function CoinSearchPage() {
     <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее обнаружение пампов · Binance Futures · LONG only</div></div><div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div></header>
     <section className="panel coin-intro">
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div><h1>Охота за ранними пампами</h1>
-      <p>Ловим не только резкие свечи, но и плавный разгон: рост объёма относительно собственной нормы, ускорение за 15 минут и движение за 1–3 часа. Поиск обновляется автоматически, пока страница открыта.</p>
+      <p>Ловим не только резкие свечи, но и плавный разгон: рост объёма относительно собственной нормы, ускорение за 15 минут и движение за 1–3 часа. Текущий поиск обновляется при открытой странице; серверная история каждой монеты собирается каждые 15 минут независимо от браузера.</p>
       <div className="scanner-summary"><div><b>320 рынков</b><span>оборот, динамика и новые контракты</span></div><div><b>1m / 5m / 15m</b><span>аномалии и устойчивый рост активности</span></div><div><b>DEX social</b><span>профили, бусты и community takeover</span></div></div>
       <button className="primary scan-button" onClick={scan} disabled={loading}>{loading ? <><span className="spinner" /> Проверяю рынок…</> : <><span>⌕</span> Найти ранние аномалии</>}</button>
-      <div className="scan-foot">{lastRun ? `Последняя проверка: ${new Date(lastRun).toLocaleString("ru-RU")} · автообновление каждые 3 минуты` : "Первый поиск запускается автоматически. Далее — каждые 3 минуты, пока страница открыта."}</div>
+      <div className="scan-foot">{lastRun ? `Последняя проверка: ${new Date(lastRun).toLocaleString("ru-RU")} · автообновление каждые 3 минуты` : "Первый поиск запускается автоматически. Текущий список обновляется каждые 3 минуты, пока страница открыта; фоновая база собирается сервером каждые 15 минут."}</div>
       {error && <div className="scan-error">{error}</div>}
     </section>
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю расширенный список рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
@@ -218,6 +168,6 @@ export default function CoinSearchPage() {
       <section className="panel scan-notes"><div className="eyebrow">ИСТОЧНИКИ И ОГРАНИЧЕНИЯ</div>{result.limitations.map((item, i) => <p key={i}>• {item}</p>)}<small>Источник: {result.source}. DEX tokens found: {result.socialFeedCount ?? 0}. Проверка: {new Date(result.checkedAt).toLocaleString("ru-RU")}.</small></section>
     </>}
     {history.length > 0 && <section className="panel scan-history"><div className="section-head"><div><div className="eyebrow">ЛОКАЛЬНАЯ ИСТОРИЯ</div><h2>Последние проверки</h2></div><button className="history-clear" onClick={() => { setHistory([]); localStorage.removeItem(HISTORY_KEY); }}>Очистить</button></div>{history.map(item => <div className="history-row" key={item.id}><span>{new Date(item.checkedAt).toLocaleString("ru-RU")}</span><b>{item.count} найдено</b><span>{item.top.join(", ") || "Аномалий нет"}</span></div>)}</section>}
-    <footer>Binance Futures · Поиск ранних импульсов · LONG only · Автопроверка при открытой странице</footer>
+    <footer>Binance Futures · Поиск ранних импульсов · LONG only · Автопроверка при открытой странице · серверная база 7 дней</footer>
   </main>;
 }
