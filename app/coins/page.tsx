@@ -32,6 +32,7 @@ export default function CoinSearchPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
+  const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -142,7 +143,7 @@ export default function CoinSearchPage() {
             </div>
             <div className="coin-quick-stats"><div><span>Объём 5m</span><b>{coin.volumeRatio.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div><div><span>Импульс 5m</span><b>{pct(coin.change5m)}</b></div></div>
             <div className="coin-age-line">В списке: {('firstSeen' in coin) ? ageLabel((coin as SavedCandidate).firstSeen) : 'сейчас'} · Последнее обнаружение: {('lastSeen' in coin) ? ageLabel((coin as SavedCandidate).lastSeen) + ' назад' : 'сейчас'}</div>
-            <details className="coin-details"><summary>Подробности и LONG-сценарий</summary><div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
+            <div className="coin-details"><button type="button" className="coin-details-toggle" aria-expanded={expandedSymbol === coin.symbol} onClick={() => setExpandedSymbol(current => current === coin.symbol ? null : coin.symbol)}><span>Подробности и LONG-сценарий</span><span className="coin-toggle-icon">{expandedSymbol === coin.symbol ? "−" : "+"}</span></button>{expandedSymbol === coin.symbol && <div className="coin-details-content"><div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
             <div className="coin-stats">
               <div><span>Объём / норма 5m</span><b className={coin.volumeRatio >= 2 ? "positive" : ""}>{coin.volumeRatio.toFixed(2)}×</b></div>
               <div><span>Open Interest / 1ч</span><b className={(coin.oiChange1h ?? 0) > 0 ? "positive" : ""}>{pct(coin.oiChange1h)}</b></div>
@@ -164,7 +165,7 @@ export default function CoinSearchPage() {
               </div> : <p>Пока нет достаточного подтверждения для входа. Следи за удержанием поддержки или пробоем сопротивления с покупателями.</p>}
             </div>
 
-            </details>
+            </div>}</div>
             <div className="coin-card-bottom"><span>Сила аномалии: {coin.score}/100</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
           </article>;
         })}
