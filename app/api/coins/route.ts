@@ -13,7 +13,7 @@ type Candidate = {
   support: number; resistance: number; change1m: number; change5m: number;
   change15m: number; change1h: number; score: number; signals: string[];
   entry: number; stop: number; target: number; structure: string;
-  stage: "early" | "pre-pump" | "impulse" | "extended" | "bearish";
+  stage: "early" | "pre-pump" | "impulse" | "pullback" | "extended" | "bearish";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number; social: SocialSignal;
 };
@@ -236,13 +236,15 @@ export async function GET() {
     });
     const edenDebug = withOi.find(item => item.symbol === "EDENUSDT") ?? null;
     const candidates: Candidate[] = withOi.filter(item => item.anomaly).map(item => {
-      const bearish = item.change1m <= -1.2 || item.change5m <= -1.8 ||
+      const bearishPressure = item.change1m <= -1.2 || item.change5m <= -1.8 ||
         (item.change1m <= -0.45 && item.takerBuyRatio < 0.44) ||
         (item.change5m <= -0.8 && item.takerBuyRatio < 0.46) ||
         (item.change15m <= -0.65 && item.takerBuyRatio < 0.49) ||
         (item.change1h <= -1.2 && item.change15m < 0 && item.takerBuyRatio < 0.5) ||
         (item.price < item.support * 0.997 && item.takerBuyRatio < 0.48 && item.change5m < 0) ||
         (item.takerBuyRatio < 0.44 && item.change5m < 0 && item.change15m < 0);
+      const pullback = bearishPressure && item.change3h >= 3 && item.change1h > 0;
+      const bearish = bearishPressure && !pullback;
       const signals: string[] = [];
       if (item.v1 >= 1.6) signals.push(`Объём 1m: ${round(item.v1, 1)}× от медианы часа`);
       if (item.v5 >= 1.4) signals.push(`Объём 5m: ${round(item.v5, 1)}× от медианы трёх часов`);
@@ -256,7 +258,8 @@ export async function GET() {
       if (item.social.profiles || item.social.boosts || item.social.takeovers) signals.push(`Социальный след DEX: профили ${item.social.profiles}, бусты ${item.social.boosts}, community takeover ${item.social.takeovers}`);
       if (item.nearResistance) signals.push("Цена поджимается к верхней границе диапазона");
       if (item.breakout) signals.push("Цена выше локального максимума 5m");
-      if (bearish) signals.push("Есть давление продавцов — наблюдать, не входить в LONG");
+      if (pullback) signals.push("Сильный восходящий тренд за 3ч, но сейчас краткосрочный откат/давление продавцов — ждать удержания поддержки");
+      if (bearish) signals.push("Есть давление продавцов и нет подтверждённого восходящего старшего тренда — не рассматривать LONG");
       const volumeScore = Math.min(26, Math.max(item.v1 / 3, item.v5 / 2.5, item.v15 / 2.5) * 26);
       const sustainedScore = Math.min(16, Math.max(0, item.sustainedVolumeRatio - 1) * 20);
       const oiScore = item.oiChange1h === null ? 0 : Math.min(18, Math.max(0, item.oiChange1h) * 4);
@@ -272,7 +275,7 @@ export async function GET() {
       const extended = item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
       const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
       const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && ((item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
-      const stage: Candidate["stage"] = bearish ? "bearish" : extended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
+      const stage: Candidate["stage"] = bearish ? "bearish" : pullback ? "pullback" : extended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
       const structure = item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : item.compression1h <= 0.5 && item.compression4h <= 0.5 ? "Сжатие перед возможным движением" : "Ранняя аномалия";
       const stop = Math.min(item.price * 0.99, item.support > 0 && item.support < item.price ? item.support * 0.997 : item.price * 0.99);
       return {
@@ -293,17 +296,18 @@ export async function GET() {
         extension15m: round(item.change15m), social: item.social,
       };
     });
-    const stagePriority = (stage: Candidate["stage"]) => stage === "early" ? 0 : stage === "pre-pump" ? 1 : stage === "impulse" ? 2 : stage === "extended" ? 3 : 4;
+    const stagePriority = (stage: Candidate["stage"]) => stage === "early" ? 0 : stage === "pre-pump" ? 1 : stage === "impulse" ? 2 : stage === "pullback" ? 3 : stage === "extended" ? 4 : 5;
     candidates.sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score);
     const buckets = {
       early: candidates.filter(x => x.stage === "early").slice(0, 35),
       prePump: candidates.filter(x => x.stage === "pre-pump").slice(0, 20),
-      impulse: candidates.filter(x => x.stage === "impulse").slice(0, 15),
-      extended: candidates.filter(x => x.stage === "extended").sort((a, b) => b.change3h - a.change3h).slice(0, 20),
+      impulse: candidates.filter(x => x.stage === "impulse").slice(0, 10),
+      pullback: candidates.filter(x => x.stage === "pullback").sort((a, b) => b.change3h - a.change3h).slice(0, 20),
+      extended: candidates.filter(x => x.stage === "extended").sort((a, b) => b.change3h - a.change3h).slice(0, 15),
       bearish: candidates.filter(x => x.stage === "bearish").slice(0, 10),
     };
-    const picked = new Set([...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.extended, ...buckets.bearish].map(x => x.symbol));
-    const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.extended, ...buckets.bearish,
+    const picked = new Set([...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.pullback, ...buckets.extended, ...buckets.bearish].map(x => x.symbol));
+    const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.pullback, ...buckets.extended, ...buckets.bearish,
       ...candidates.filter(x => !picked.has(x.symbol)).sort((a, b) => b.score - a.score).slice(0, 15)]
       .sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score).slice(0, 100);
     return NextResponse.json({
