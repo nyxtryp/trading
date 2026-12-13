@@ -318,6 +318,7 @@ export async function GET() {
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
       totalCandidateCount: candidates.length, hiddenCandidateCount: Math.max(0, candidates.length - selectedCandidates.length),
       unavailableCount: Math.max(0, universe.length - processedCount), candidates: selectedCandidates,
+      baselineSamples: withOi.map(item => ({ symbol: item.symbol, price: item.price, volume1m: round(item.v1, 3), volume5m: round(item.v5, 3), volume15m: round(item.v15, 3), sustainedVolume: round(item.sustainedVolumeRatio, 3), oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h, 3), takerBuyRatio: round(item.takerBuyRatio, 4), change1h: round(item.change1h, 3), socialScore: item.social.score, largeBuyShare: item.largeTradeSampled ? round(item.largeBuyShare, 3) : null })),
       socialFeedCount: socialMap.size,
       limitations: [
         "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
