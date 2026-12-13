@@ -1,0 +1,145 @@
+import { NextResponse } from "next/server";
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+type Kline = (string | number)[];
+type Candidate = {
+  symbol: string;
+  price: number;
+  change24h: number;
+  quoteVolume24h: number;
+  volumeRatio: number;
+  oiChange1h: number | null;
+  funding: number | null;
+  takerBuyRatio: number;
+  support: number;
+  resistance: number;
+  change5m: number;
+  score: number;
+  signals: string[];
+  entry: number;
+  stop: number;
+  target: number;
+  structure: string;
+};
+
+const API = "https://fapi.binance.com";
+const number = (v: unknown) => Number(v ?? 0);
+const round = (v: number, digits = 6) => Number(v.toFixed(digits));
+
+async function getJson<T>(path: string): Promise<T> {
+  const response = await fetch(API + path, { cache: "no-store", signal: AbortSignal.timeout(12000) });
+  if (!response.ok) throw new Error(`Binance returned ${response.status} for ${path.split("?")[0]}`);
+  return response.json() as Promise<T>;
+}
+
+async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      try { results[index] = await worker(items[index]); }
+      catch { results[index] = null as R; }
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
+export async function GET() {
+  const checkedAt = new Date().toISOString();
+  try {
+    const [exchange, tickers, premiums] = await Promise.all([
+      getJson<{ symbols: { symbol: string; quoteAsset: string; contractType: string; status: string }[] }>("/fapi/v1/exchangeInfo"),
+      getJson<{ symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }[]>("/fapi/v1/ticker/24hr"),
+      getJson<{ symbol: string; lastFundingRate: string; markPrice: string }[]>("/fapi/v1/premiumIndex"),
+    ]);
+
+    const allowed = new Set(exchange.symbols
+      .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
+      .map(s => s.symbol));
+    const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
+    const universe = tickers
+      .filter(t => allowed.has(t.symbol) && number(t.quoteVolume) >= 3_000_000)
+      .sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume))
+      .slice(0, 65);
+
+    const scanned = await pool(universe, 8, async ticker => {
+      const [klines, oi] = await Promise.all([
+        getJson<Kline[]>(`/fapi/v1/klines?symbol=${ticker.symbol}&interval=5m&limit=25`),
+        getJson<{ sumOpenInterest: string; timestamp: number }[]>(`/futures/data/openInterestHist?symbol=${ticker.symbol}&period=5m&limit=13`),
+      ]);
+      if (!klines || klines.length < 22) return null;
+      const closed = klines.slice(0, -1);
+      const latest = closed[closed.length - 1];
+      const prior = closed.slice(-21, -1);
+      const latestQuote = number(latest[7]);
+      const avgQuote = prior.reduce((sum, k) => sum + number(k[7]), 0) / Math.max(prior.length, 1);
+      const volumeRatio = avgQuote > 0 ? latestQuote / avgQuote : 0;
+      const price = number(ticker.lastPrice);
+      const open = number(latest[1]);
+      const close = number(latest[4]);
+      const change5m = open > 0 ? (close / open - 1) * 100 : 0;
+      const takerBuyRatio = number(latest[10]) / Math.max(number(latest[7]), 1);
+      const lows = closed.slice(-24).map(k => number(k[3]));
+      const highs = closed.slice(-24).map(k => number(k[2]));
+      const support = Math.min(...lows);
+      const resistance = Math.max(...highs);
+      let oiChange1h: number | null = null;
+      if (oi && oi.length >= 2) {
+        const first = number(oi[0].sumOpenInterest);
+        const last = number(oi[oi.length - 1].sumOpenInterest);
+        if (first > 0) oiChange1h = (last / first - 1) * 100;
+      }
+      const funding = premiumMap.get(ticker.symbol) ?? null;
+      const signals: string[] = [];
+      let score = 0;
+      if (volumeRatio >= 3) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 3; }
+      else if (volumeRatio >= 2) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 2; }
+      if (oiChange1h !== null && oiChange1h >= 1.5) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 3; }
+      else if (oiChange1h !== null && oiChange1h >= 0.6) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 2; }
+      if (takerBuyRatio >= 0.58) { signals.push(`Преобладают покупки: taker buy ${round(takerBuyRatio * 100, 1)}%`); score += 2; }
+      if (change5m >= 0.35) { signals.push(`Положительный импульс 5m: +${round(change5m, 2)}%`); score += 1; }
+      if (funding !== null && funding <= 0.00005) { signals.push(`Funding не перегрет: ${round(funding * 100, 4)}%`); score += 1; }
+      if (!signals.length) return null;
+      const nearSupport = support > 0 && (price / support - 1) <= 0.012;
+      const breakout = resistance > 0 && price >= resistance * 0.997;
+      const entry = price;
+      const stop = Math.min(support * 0.997, entry * 0.992);
+      const target = entry * 1.01;
+      const structure = breakout ? "У верхней границы / возможный пробой" : nearSupport ? "Рядом с локальной поддержкой" : change5m > 0 ? "Положительный краткосрочный импульс" : "Аномалия есть, структура требует подтверждения";
+      return {
+        symbol: ticker.symbol, price, change24h: number(ticker.priceChangePercent),
+        quoteVolume24h: number(ticker.quoteVolume), volumeRatio, oiChange1h,
+        funding, takerBuyRatio, support, resistance, change5m, score, signals,
+        entry, stop, target, structure,
+      } satisfies Candidate;
+    });
+
+    const candidates = scanned.filter((x): x is Candidate => Boolean(x))
+      .sort((a, b) => b.score - a.score || b.volumeRatio - a.volumeRatio)
+      .slice(0, 30);
+
+    return NextResponse.json({
+      checkedAt,
+      source: "Binance USDⓈ-M Futures public market data",
+      universeSize: universe.length,
+      scannedCount: scanned.filter(Boolean).length,
+      candidates,
+      limitations: [
+        "Социальные упоминания не входят в этот бесплатный рыночный скан.",
+        "OI — изменение по доступной истории 5m; если Binance не вернул историю, показатель отмечен как недоступный.",
+        "Поддержка и сопротивление рассчитаны по последним закрытым свечам 5m; это ориентиры, не гарантированные уровни.",
+        "Сканер ищет аномалии, а не гарантирует прибыль или исполнение входа."
+      ],
+    }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+  } catch (error) {
+    return NextResponse.json({
+      error: error instanceof Error ? error.message : "Не удалось получить данные Binance",
+      checkedAt,
+    }, { status: 502 });
+  }
+}
