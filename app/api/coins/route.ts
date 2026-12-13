@@ -67,12 +67,14 @@ export async function GET() {
       .sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume))
       .slice(0, 120);
 
+    let processedCount = 0;
     const scanned = await pool(universe, 8, async ticker => {
       const [klines, oi] = await Promise.all([
         getJson<Kline[]>(`/fapi/v1/klines?symbol=${ticker.symbol}&interval=5m&limit=25`),
         getJson<{ sumOpenInterest: string; timestamp: number }[]>(`/futures/data/openInterestHist?symbol=${ticker.symbol}&period=5m&limit=13`).catch(() => []),
       ]);
       if (!klines || klines.length < 22) return null;
+      processedCount += 1;
       const closed = klines.slice(0, -1);
       const latest = closed[closed.length - 1];
       const prior = closed.slice(-21, -1);
@@ -96,7 +98,9 @@ export async function GET() {
       }
       const funding = premiumMap.get(ticker.symbol) ?? null;
       const signals: string[] = [];
-      const nearSupport = support > 0 && (price / support - 1) <= 0.012;
+      // A price below support is not "near support": it has already lost the level.
+      const supportDistance = support > 0 ? price / support - 1 : Number.POSITIVE_INFINITY;
+      const nearSupport = support > 0 && supportDistance >= 0 && supportDistance <= 0.012;
       const breakout = resistance > 0 && price >= resistance * 0.997;
       if (volumeRatio >= 1.8) signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`);
       if (oiChange1h !== null && oiChange1h >= 0.6) signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`);
@@ -116,7 +120,10 @@ export async function GET() {
         (takerBuyRatio >= 0.62 && change5m >= 0.15) || (change5m >= 0.8 && takerBuyRatio >= 0.55);
       if (!hasAnomaly) return null;
       const entry = price;
-      const stop = Math.max(support * 0.997, entry * 0.99);
+      // Keep the indicative LONG stop strictly below entry, even if the
+      // latest ticker price is already below the candle-derived support.
+      const supportStop = support > 0 && support < entry ? support * 0.997 : 0;
+      const stop = supportStop > entry * 0.99 ? supportStop : entry * 0.99;
       const target = entry * 1.01;
       const structure = breakout ? "У верхней границы / возможный пробой" : nearSupport ? "Рядом с локальной поддержкой" : change5m > 0 ? "Положительный краткосрочный импульс" : "Аномалия есть, структура требует подтверждения";
       return {
@@ -135,13 +142,16 @@ export async function GET() {
       checkedAt,
       source: "Binance USDⓈ-M Futures public market data",
       universeSize: universe.length,
-      scannedCount: scanned.filter(Boolean).length,
+      scannedCount: processedCount,
+      requestedCount: universe.length,
+      unavailableCount: Math.max(0, universe.length - processedCount),
       candidates,
       limitations: [
         "Социальные упоминания не входят в этот бесплатный рыночный скан.",
         "OI — изменение по доступной истории 5m; если Binance не вернул историю, показатель отмечен как недоступный.",
-        "Поддержка и сопротивление рассчитаны по последним закрытым свечам 5m; это ориентиры, не гарантированные уровни.",
-        "Сканер ищет аномалии, а не гарантирует прибыль или исполнение входа."
+        "Поддержка и сопротивление рассчитаны по последним закрытым свечам 5m; цена ниже поддержки не считается нахождением у поддержки.",
+        "Стоп и цель — только ценовые ориентиры. Сканер не рассчитывает размер позиции, комиссии, усреднения или риск в процентах капитала.",
+        "Сканер ищет аномалии, а не подтверждённый сигнал по всем таймфреймам и не гарантирует прибыль или исполнение входа."
       ],
     }, { headers: { "Cache-Control": "no-store, max-age=0" } });
   } catch (error) {
