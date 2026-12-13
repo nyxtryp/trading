@@ -174,22 +174,21 @@ export async function GET() {
     }).slice(0, 320);
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
     let processedCount = 0;
-    const raw = await pool(universe, 24, async ticker => {
+    const raw = await pool(universe, 12, async ticker => {
       const symbol = ticker.symbol;
-      const [m1, m5, m15, h1, h4, trades, oi] = await Promise.all([
+      const [m1, m5, m15, h1, h4, oi] = await Promise.all([
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`),
-        getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`).catch(() => []),
         getJson<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
       processedCount++;
       const v1 = volumeRatio(m1, 60), v5 = volumeRatio(m5, 36), v15 = volumeRatio(m15, 18);
       const sustainedVolumeRatio = recentVolumeAcceleration(m5);
-      const tradeMetrics = largeTradeMetrics(trades);
+      const tradeMetrics = { largeTradeCount: 0, largeTradeVolumeRatio: 0, largeBuyShare: 0 };
       const compression1h = rangeCompression(h1), compression4h = rangeCompression(h4);
       const change1m = returnPct(m1, 1), change5m = returnPct(m5, 1);
       const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1), change3h = returnPct(h1, 3);
@@ -206,16 +205,35 @@ export async function GET() {
       const sustainedRise = change3h >= 1.2 && change1h > 0.25 && sustainedVolumeRatio >= 1.15;
       const smoothTrend = change3h >= 0.8 && change1h > 0.15 && takerBuyRatio >= 0.5;
       const steadyRise = change3h >= 0.5 && change1h > 0.1 && change15m > 0.05;
-      const largeBuyActivity = tradeMetrics.largeTradeCount >= 2 && tradeMetrics.largeTradeVolumeRatio >= 0.12 && tradeMetrics.largeBuyShare >= 0.62;
+      const largeBuyActivity = false;
       const compressionSetup = compression1h <= 0.5 && compression4h <= 0.5;
       const earlyAcceleration = change1h >= 0.7 && change15m > 0.1 && (v5 >= 1.15 || takerBuyRatio >= 0.53);
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
         sustainedRise || smoothTrend || steadyRise || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
-      if (!anomaly && symbol !== "EDENUSDT") return null;
       return { ticker, symbol, price, funding, oiChange1h, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly };
     });
-    const withOi = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
+    const marketRows = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
+    const tradePriority = (item: (typeof marketRows)[number]) =>
+      Math.max(item.v1 / 2.2, item.v5 / 1.65, item.v15 / 1.55, item.sustainedVolumeRatio / 1.45) * 4 +
+      Math.max(0, item.change3h) * 0.8 + Math.max(0, item.oiChange1h ?? 0) * 0.7 +
+      Math.max(0, item.change1h) * 0.8 + Math.max(0, item.social.score);
+    const topTradeCandidates = [...marketRows].sort((a, b) => tradePriority(b) - tradePriority(a)).slice(0, 65);
+    const broadTradeSample = universe.slice(0, 35).map(t => t.symbol);
+    const tradeSymbols = [...new Set([...topTradeCandidates.map(x => x.symbol), ...broadTradeSample])].slice(0, 100);
+    const tradeRows = await pool(tradeSymbols, 6, async symbol => {
+      const trades = await getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`).catch(() => []);
+      return { symbol, ...largeTradeMetrics(trades) };
+    });
+    const tradeMap = new Map(tradeRows.filter((x): x is NonNullable<typeof x> => Boolean(x)).map(x => [x.symbol, x]));
+    const withOi = marketRows.map(item => {
+      const trades = tradeMap.get(item.symbol);
+      const largeTradeCount = trades?.largeTradeCount ?? 0;
+      const largeTradeVolumeRatio = trades?.largeTradeVolumeRatio ?? 0;
+      const largeBuyShare = trades?.largeBuyShare ?? 0;
+      const largeBuyActivity = largeTradeCount >= 2 && largeTradeVolumeRatio >= 0.12 && largeBuyShare >= 0.62;
+      return { ...item, largeTradeCount, largeTradeVolumeRatio, largeBuyShare, anomaly: item.anomaly || largeBuyActivity };
+    });
     const edenDebug = withOi.find(item => item.symbol === "EDENUSDT") ?? null;
     const candidates: Candidate[] = withOi.filter(item => item.anomaly).map(item => {
       const bearish = item.change1m <= -1.2 || item.change5m <= -1.8 ||
@@ -297,7 +315,7 @@ export async function GET() {
       diagnostics: { edenInExchangeInfo: allowed.has("EDENUSDT"), edenInTicker24h: tickers.some(t => t.symbol === "EDENUSDT"), edenInUniverse: universe.some(t => t.symbol === "EDENUSDT"), eden: edenDebug ? { anomaly: edenDebug.anomaly, price: edenDebug.price, change24h: number(edenDebug.ticker.priceChangePercent), change3h: round(edenDebug.change3h), change1h: round(edenDebug.change1h), change15m: round(edenDebug.change15m), volume1m: round(edenDebug.v1, 2), volume5m: round(edenDebug.v5, 2), volume15m: round(edenDebug.v15, 2), sustainedVolumeRatio: round(edenDebug.sustainedVolumeRatio, 2), takerBuyRatio: round(edenDebug.takerBuyRatio, 4), oiChange1h: edenDebug.oiChange1h === null ? null : round(edenDebug.oiChange1h), socialScore: edenDebug.social.score, largeTradeCount: edenDebug.largeTradeCount, largeTradeVolumeRatio: round(edenDebug.largeTradeVolumeRatio, 3), largeBuyShare: round(edenDebug.largeBuyShare, 3), compression1h: round(edenDebug.compression1h, 2), compression4h: round(edenDebug.compression4h, 2) } : null },
       limitations: [
         "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
-        "Крупные сделки оцениваются по последним 100 aggTrades относительно медианного размера сделок внутри этой выборки; это быстрый прокси, не полноценное сравнение с 7-дневной историей. Для реального подсчёта упоминаний и авторов нужны доступы к API соцплатформ.",
+        "Крупные сделки запрашиваются для 100 наиболее интересных/ликвидных рынков за один проход; оценка сравнивает последние 100 aggTrades с медианой внутри выборки, а не с полной 7-дневной историей.",
         "Сканируется расширенный динамический список: лидеры оборота, положительной динамики и недавно добавленные фьючерсные контракты. Это шире прежних 120 монет, но не абсолютно все контракты.",
         "Сравнение объёма использует медиану предыдущих свечей той же монеты. Дополнительно измеряются устойчивый разгон, диапазонная компрессия 1H/4H и доля крупных сделок в последней выборке aggTrades.",
         "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель остаётся недоступным.",
