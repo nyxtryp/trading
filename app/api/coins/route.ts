@@ -185,8 +185,8 @@ export async function GET() {
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
         sustainedRise || smoothTrend || earlyAcceleration || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
-      if (!anomaly) return null;
-      return { ticker, symbol, price, funding, v1, v5, v15, sustainedVolumeRatio, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social };
+      if (!anomaly && symbol !== "EDENUSDT") return null;
+      return { ticker, symbol, price, funding, v1, v5, v15, sustainedVolumeRatio, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly };
     });
     const preliminary = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     const withOi = await pool(preliminary, 18, async item => {
@@ -195,7 +195,8 @@ export async function GET() {
         ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
       return { ...item, oiChange1h };
     });
-    const candidates: Candidate[] = withOi.map(item => {
+    const edenDebug = withOi.find(item => item.symbol === "EDENUSDT") ?? null;
+    const candidates: Candidate[] = withOi.filter(item => item.anomaly).map(item => {
       const bearish = item.change1m <= -1.2 || item.change5m <= -1.8 ||
         (item.change1m <= -0.45 && item.takerBuyRatio < 0.44) ||
         (item.change5m <= -0.8 && item.takerBuyRatio < 0.46) ||
@@ -254,6 +255,7 @@ export async function GET() {
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
       unavailableCount: Math.max(0, universe.length - processedCount), candidates: candidates.slice(0, 80),
       socialFeedCount: socialMap.size,
+      diagnostics: { edenInExchangeInfo: allowed.has("EDENUSDT"), edenInTicker24h: tickers.some(t => t.symbol === "EDENUSDT"), edenInUniverse: universe.some(t => t.symbol === "EDENUSDT"), eden: edenDebug ? { anomaly: edenDebug.anomaly, price: edenDebug.price, change24h: number(edenDebug.ticker.priceChangePercent), change3h: round(edenDebug.change3h), change1h: round(edenDebug.change1h), change15m: round(edenDebug.change15m), volume1m: round(edenDebug.v1, 2), volume5m: round(edenDebug.v5, 2), volume15m: round(edenDebug.v15, 2), sustainedVolumeRatio: round(edenDebug.sustainedVolumeRatio, 2), takerBuyRatio: round(edenDebug.takerBuyRatio, 4), oiChange1h: edenDebug.oiChange1h === null ? null : round(edenDebug.oiChange1h), socialScore: edenDebug.social.score } : null },
       limitations: [
         "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
         "Для подсчёта реальных упоминаний, авторов и скорости обсуждений нужны доступы к API социальных платформ; Reddit Data API требует OAuth, X API имеет ограничения доступа.",
