@@ -16,10 +16,14 @@ export async function POST(request: Request) {
     const amount = cents(amountInput);
     const s = data.settings;
     const today = moscowDateKey();
-    const currentDay = Math.max(1, Math.min(s.duration_days, dayNumber(s.start_date, today)));
+    const rawDay = dayNumber(s.start_date, today);
+    const currentDay = Math.max(1, Math.min(s.duration_days, rawDay));
 
     if (!Number.isInteger(day) || day < 1 || day > s.duration_days) {
       return NextResponse.json({ error: "Выбран некорректный день плана." }, { status: 400 });
+    }
+    if (rawDay > s.duration_days) {
+      return NextResponse.json({ error: "План завершён. Корректировки больше недоступны." }, { status: 409 });
     }
     if (day < currentDay) {
       return NextResponse.json({ error: "Прошедший день уже закрыт. Корректировать можно только сегодняшний или будущие дни." }, { status: 409 });
@@ -31,7 +35,11 @@ export async function POST(request: Request) {
     const initial = Number(s.initial_capital);
     const rate = Number(s.daily_rate);
     const actual = initial + data.trades.reduce((sum, trade) => sum + (Number.isFinite(Number(trade.pnl)) ? Number(trade.pnl) : 0), 0);
-    const planned = plannedClose(initial, rate, currentDay);
+    // Match the dashboard bank baseline: the current day is still open,
+    // so only the last fully completed day is used. After plan completion,
+    // all changes are rejected above.
+    const bankBaselineDay = Math.max(0, currentDay - 1);
+    const planned = plannedClose(initial, rate, bankBaselineDay);
     const spent = data.adjustments.reduce((sum, item) => sum + item.amount, 0);
     const availableBank = cents(Math.max(0, actual - planned - spent));
 
