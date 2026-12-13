@@ -15,9 +15,6 @@ const dateFmt = (v: string) => new Date(v + "T12:00:00").toLocaleDateString("ru-
 
 export default function Home() {
   const [data, setData] = useState<State | null>(null);
-  const [authenticated, setAuthenticated] = useState(true);
-  const [pin, setPin] = useState("");
-  const [authBusy, setAuthBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [pnl, setPnl] = useState("");
   const [symbol, setSymbol] = useState("");
@@ -37,17 +34,6 @@ export default function Home() {
   }, []);
   useEffect(() => { refresh(); }, [refresh]);
 
-  async function login(e: React.FormEvent) {
-    e.preventDefault();
-    setAuthBusy(true); setMessage("");
-    try {
-      const r = await fetch("/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin }) });
-      const j = await r.json();
-      if (!r.ok) { setMessage(j.error || "Не удалось войти."); return; }
-      setPin(""); setAuthenticated(true); setLoading(true); await refresh();
-    } catch { setMessage("Не удалось связаться с сервером."); }
-    finally { setAuthBusy(false); }
-  }
   async function startPlan() {
     setBusy(true); setMessage("");
     try {
