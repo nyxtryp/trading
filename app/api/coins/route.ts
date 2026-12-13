@@ -28,6 +28,20 @@ async function getJson<T>(base: string, path: string, timeout = 12000): Promise<
   if (!response.ok) throw new Error(`HTTP ${response.status} for ${path.split("?")[0]}`);
   return response.json() as Promise<T>;
 }
+async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await getJson<T>(base, path, timeout);
+    } catch (error) {
+      lastError = error;
+      if (attempt + 1 < attempts) {
+        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("Market data request failed");
+}
 function closedCandles(data: Kline[]) { return data.slice(0, -1); }
 function median(values: number[]) {
   if (!values.length) return 0;
@@ -149,9 +163,9 @@ export async function GET() {
   const checkedAt = new Date().toISOString();
   try {
     const [exchange, tickers, premiums, socialMap] = await Promise.all([
-      getJson<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo"),
-      getJson<Ticker[]>(API, "/fapi/v1/ticker/24hr"),
-      getJson<{ symbol: string; lastFundingRate: string }[]>(API, "/fapi/v1/premiumIndex"),
+      getJsonWithRetry<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo"),
+      getJsonWithRetry<Ticker[]>(API, "/fapi/v1/ticker/24hr"),
+      getJsonWithRetry<{ symbol: string; lastFundingRate: string }[]>(API, "/fapi/v1/premiumIndex").catch(() => []),
       fetchSocialSignals(),
     ]);
     const allowed = new Map(exchange.symbols
