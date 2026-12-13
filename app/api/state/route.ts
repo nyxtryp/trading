@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { readAppData } from "@/lib/db";
 import { dayNumber, moscowDateKey, plannedClose } from "@/lib/plan";
 
-import { isAuthenticated } from "@/lib/auth";
 export const dynamic = "force-dynamic";
 
 function moscowKey(date: string): string {
@@ -12,7 +11,6 @@ function moscowKey(date: string): string {
 }
 
 export async function GET(request: Request) {
-  if (!isAuthenticated(request)) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   try {
     const data = await readAppData();
     const trades = [...data.trades].sort((a, b) =>
