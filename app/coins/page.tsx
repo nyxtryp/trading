@@ -28,7 +28,7 @@ const isCurrentCandidate = (x: unknown): x is SavedCandidate => {
   const c = x as Partial<SavedCandidate>;
   return typeof c.symbol === "string" && typeof c.firstSeen === "string" && typeof c.lastSeen === "string" &&
     typeof c.volumeRatio1m === "number" && typeof c.volumeRatio5m === "number" &&
-    typeof c.volumeRatio15m === "number" && typeof c.timeframeStatus === "object" && !!c.timeframeStatus;
+    typeof c.volumeRatio15m === "number" && typeof c.change3h === "number" && typeof c.sustainedVolumeRatio === "number" && typeof c.social === "object" && !!c.social && typeof c.timeframeStatus === "object" && !!c.timeframeStatus;
 };
 export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
