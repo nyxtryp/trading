@@ -5,7 +5,7 @@
   "schedules": {
     "coin-baseline-collector": {
       "schedule": "*/15 * * * *",
-      "function": "app/api/coins/collect/route.ts",
+      "function": "app/api/coins/collect",
       "timezone": "UTC"
     }
   },
