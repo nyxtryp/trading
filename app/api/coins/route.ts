@@ -218,9 +218,10 @@ export async function GET() {
       Math.max(item.v1 / 2.2, item.v5 / 1.65, item.v15 / 1.55, item.sustainedVolumeRatio / 1.45) * 4 +
       Math.max(0, item.change3h) * 0.8 + Math.max(0, item.oiChange1h ?? 0) * 0.7 +
       Math.max(0, item.change1h) * 0.8 + Math.max(0, item.social.score);
-    const topTradeCandidates = [...marketRows].sort((a, b) => tradePriority(b) - tradePriority(a)).slice(0, 65);
-    const broadTradeSample = universe.slice(0, 35).map(t => t.symbol);
-    const tradeSymbols = [...new Set([...topTradeCandidates.map(x => x.symbol), ...broadTradeSample])].slice(0, 100);
+    const topTradeCandidates = [...marketRows].sort((a, b) => tradePriority(b) - tradePriority(a)).slice(0, 20);
+    const sampleStart = Math.floor(Date.now() / 180000) % Math.max(1, universe.length - 10);
+    const broadTradeSample = Array.from({ length: 10 }, (_, i) => universe[(sampleStart + i) % universe.length]?.symbol).filter((x): x is string => Boolean(x));
+    const tradeSymbols = [...new Set([...topTradeCandidates.map(x => x.symbol), ...broadTradeSample])].slice(0, 30);
     const tradeRows = await pool(tradeSymbols, 6, async symbol => {
       const trades = await getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`).catch(() => []);
       return { symbol, ...largeTradeMetrics(trades) };
