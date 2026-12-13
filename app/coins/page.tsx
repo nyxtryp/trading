@@ -14,6 +14,10 @@ type ScanResult = {
   candidates: Candidate[]; limitations: string[]; error?: string;
 };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
+type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
+const DETECTIONS_KEY = "trading180-coin-detections";
+const DETECTION_TTL = 2 * 60 * 60 * 1000;
+const ageLabel = (from: string) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 60000)); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
 
 const HISTORY_KEY = "trading180-coin-scan-history";
 const money = (n: number) => n >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 4 }) : n >= 1 ? n.toFixed(4) : n.toPrecision(5);
@@ -24,6 +28,7 @@ const compact = (n: number) => n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6
 export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [detections, setDetections] = useState<SavedCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
@@ -32,6 +37,13 @@ export default function CoinSearchPage() {
     try {
       const saved = localStorage.getItem(HISTORY_KEY);
       if (saved) setHistory(JSON.parse(saved));
+      const stored = localStorage.getItem(DETECTIONS_KEY);
+      if (stored) {
+        const valid = (JSON.parse(stored) as SavedCandidate[]).filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
+        setDetections(valid);
+        if (valid.length) setResult({ checkedAt: valid[0].lastSeen, source: "Binance USDⓈ-M Futures public market data", universeSize: 0, scannedCount: 0, candidates: valid, limitations: [] });
+        localStorage.setItem(DETECTIONS_KEY, JSON.stringify(valid));
+      }
     } catch { /* ignore invalid local history */ }
   }, []);
 
@@ -42,8 +54,16 @@ export default function CoinSearchPage() {
       const response = await fetch("/api/coins", { cache: "no-store" });
       const data = await response.json() as ScanResult;
       if (!response.ok) throw new Error(data.error || "Не удалось выполнить поиск");
-      setResult(data);
       setLastRun(data.checkedAt);
+      const previous = new Map(detections.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
+      for (const candidate of data.candidates) {
+        const old = previous.get(candidate.symbol);
+        previous.set(candidate.symbol, { ...candidate, firstSeen: old?.firstSeen ?? data.checkedAt, lastSeen: data.checkedAt });
+      }
+      const merged = [...previous.values()].sort((a, b) => b.score - a.score);
+      setDetections(merged);
+      localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
+      setResult({ ...data, candidates: merged });
       const item: HistoryItem = {
         id: data.checkedAt,
         checkedAt: data.checkedAt,
@@ -105,7 +125,7 @@ export default function CoinSearchPage() {
               <div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div>
               <div className="coin-status" data-ready={actionable}>{actionable ? "Есть признаки LONG" : "Наблюдение"}</div>
             </div>
-            <div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
+            <details className="coin-details"><summary>Подробности и LONG-сценарий</summary><div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
             <div className="coin-stats">
               <div><span>Объём / норма 5m</span><b className={coin.volumeRatio >= 2 ? "positive" : ""}>{coin.volumeRatio.toFixed(2)}×</b></div>
               <div><span>Open Interest / 1ч</span><b className={(coin.oiChange1h ?? 0) > 0 ? "positive" : ""}>{pct(coin.oiChange1h)}</b></div>
@@ -126,7 +146,9 @@ export default function CoinSearchPage() {
                 <div><span>Цель +1%</span><b className="positive">${money(coin.target)}</b></div>
               </div> : <p>Пока нет достаточного подтверждения для входа. Следи за удержанием поддержки или пробоем сопротивления с покупателями.</p>}
             </div>
-            <div className="coin-card-bottom"><span>Оценка аномалий: {coin.score}/10</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
+            <div className="coin-age-line">В списке: {('firstSeen' in coin) ? ageLabel((coin as SavedCandidate).firstSeen) : 'сейчас'} · Последнее обнаружение: {('lastSeen' in coin) ? ageLabel((coin as SavedCandidate).lastSeen) + ' назад' : 'сейчас'}</div>
+            </details>
+            <div className="coin-card-bottom"><span>Сила аномалии: {coin.score}/100</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
           </article>;
         })}
       </div>}
