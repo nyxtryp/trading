@@ -233,7 +233,7 @@ export async function GET() {
       const largeTradeVolumeRatio = trades?.largeTradeVolumeRatio ?? 0;
       const largeBuyShare = trades?.largeBuyShare ?? 0;
       const largeBuyActivity = largeTradeCount >= 2 && largeTradeVolumeRatio >= 0.12 && largeBuyShare >= 0.62;
-      return { ...item, largeTradeCount, largeTradeVolumeRatio, largeBuyShare, anomaly: item.anomaly || largeBuyActivity };
+      return { ...item, largeTradeCount, largeTradeVolumeRatio, largeBuyShare, largeTradeSampled: Boolean(trades?.sampled), anomaly: item.anomaly || largeBuyActivity };
     });
     const candidates: Candidate[] = withOi.filter(item => item.anomaly).map(item => {
       const bearishPressure = item.change1m <= -1.2 || item.change5m <= -1.8 ||
@@ -286,7 +286,7 @@ export async function GET() {
         symbol: item.symbol, price: item.price, change24h: number(item.ticker.priceChangePercent), change3h: round(item.change3h),
         quoteVolume24h: number(item.ticker.quoteVolume), volumeRatio1m: round(item.v1, 2), volumeRatio5m: round(item.v5, 2),
         volumeRatio15m: round(item.v15, 2), sustainedVolumeRatio: round(item.sustainedVolumeRatio, 2),
-        largeTradeCount: item.largeTradeCount, largeTradeVolumeRatio: round(item.largeTradeVolumeRatio, 3), largeBuyShare: round(item.largeBuyShare, 3), largeTradeSampled: Boolean(trades?.sampled), compression1h: round(item.compression1h, 2), compression4h: round(item.compression4h, 2),
+        largeTradeCount: item.largeTradeCount, largeTradeVolumeRatio: round(item.largeTradeVolumeRatio, 3), largeBuyShare: round(item.largeBuyShare, 3), largeTradeSampled: item.largeTradeSampled, compression1h: round(item.compression1h, 2), compression4h: round(item.compression4h, 2),
         oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h), funding: item.funding,
         takerBuyRatio: round(item.takerBuyRatio, 4), support: item.support, resistance: item.resistance,
         change1m: round(item.change1m), change5m: round(item.change5m), change15m: round(item.change15m), change1h: round(item.change1h),
