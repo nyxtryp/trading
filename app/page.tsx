@@ -15,7 +15,7 @@ const dateFmt = (v: string) => new Date(v + "T12:00:00").toLocaleDateString("ru-
 
 export default function Home() {
   const [data, setData] = useState<State | null>(null);
-  const [authenticated, setAuthenticated] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
   const [pin, setPin] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -29,10 +29,6 @@ export default function Home() {
 
   const refresh = useCallback(async () => {
     try {
-      const auth = await fetch("/api/auth/me", { cache: "no-store" });
-      const authJson = await auth.json();
-      setAuthenticated(Boolean(authJson.authenticated));
-      if (!authJson.authenticated) { setLoading(false); return; }
       const r = await fetch("/api/state", { cache: "no-store" });
       const json = await r.json();
       setData(r.ok ? json : { started: false, error: json.error || "Ошибка загрузки" });
@@ -52,11 +48,6 @@ export default function Home() {
     } catch { setMessage("Не удалось связаться с сервером."); }
     finally { setAuthBusy(false); }
   }
-  async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
-    setAuthenticated(false); setData(null); setLoading(false);
-  }
-
   async function startPlan() {
     setBusy(true); setMessage("");
     try {
@@ -113,12 +104,11 @@ export default function Home() {
   }, []);
 
   if (loading) return <main className="shell"><div className="loading">Загружаю приложение…</div></main>;
-  if (!authenticated) return <main className="shell auth-shell"><section className="panel auth-panel"><div className="brand">TRADING <span>180 DAYS</span></div><div className="eyebrow auth-eyebrow">ЛИЧНЫЙ ДОСТУП</div><h1>Вход в приложение</h1><p>Введи цифровой пароль, чтобы открыть торговый план.</p><form onSubmit={login}><label>Пароль<input autoFocus type="password" inputMode="numeric" pattern="[0-9]*" maxLength={16} value={pin} onChange={e => setPin(e.target.value.replace(/\D/g, "").slice(0, 16))} placeholder="Цифровой пароль" /></label><button className="primary" disabled={authBusy || pin.length < 8}>{authBusy ? "Проверяю…" : "Войти"}</button></form>{message && <p className="message">{message}</p>}</section></main>;
   if (data?.error === "BLOB_READ_WRITE_TOKEN_NOT_CONFIGURED") return <main className="shell"><header className="top"><div className="brand">TRADING <span>180 DAYS</span></div></header><section className="panel"><h1>База данных не подключена</h1><p>Приложение уже собрано. К приватному хранилищу Vercel Blob не подключена переменная BLOB_READ_WRITE_TOKEN. Проверь подключение хранилища в настройках проекта Vercel.</p></section></main>;
   if (data?.error) return <main className="shell"><section className="panel"><h1>Ошибка</h1><p>{data.error}</p><button onClick={refresh}>Повторить</button></section></main>;
 
   return <main className="shell">
-    <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Личный торговый план · Москва (UTC+3)</div></div><div className="top-actions"><div className="live"><i /> LIVE</div><button className="logout-button" onClick={logout}>Выйти</button></div></header>
+    <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Личный торговый план · Москва (UTC+3)</div></div><div className="top-actions"><div className="live"><i /> LIVE</div></div></header>
     {!data?.started ? <>
       <section className="hero panel"><div className="eyebrow">ГОТОВ К ЗАПУСКУ · 180 ДНЕЙ</div><h1>План роста капитала</h1><p>Стартовый капитал <b>$100</b>. Ежедневная цель <b>+3%</b> с капитализацией. Расписание ниже уже рассчитано на 180 дней и после запуска не будет пересчитываться.</p><div className="start-grid"><div><small>Стартовый капитал</small><strong>$100.00</strong></div><div><small>Ежедневный рост</small><strong>+3%</strong></div><div><small>Срок плана</small><strong>180 дней</strong></div></div><div className="launch-row"><div><b>План ещё не запущен</b><span>Дата старта закрепится только после нажатия кнопки.</span></div><button className="primary launch-button" onClick={startPlan} disabled={busy}>{busy ? "Запускаю…" : "Запустить план"}</button></div>{message && <p className="message">{message}</p>}</section>
       <section className="panel table-panel"><div className="section-head"><div><div className="eyebrow">ПРЕДВАРИТЕЛЬНЫЙ РАСЧЁТ</div><h2>Все 180 дней плана</h2></div><span className="pill">Без запуска</span></div><div className="table-wrap"><table><thead><tr><th>День</th><th>Дата старта*</th><th>Плановая прибыль</th><th>Капитал на конец дня</th></tr></thead><tbody>{previewRows.map(row => <tr key={row.day}><td>{row.day}</td><td>{dateFmt(row.date)}</td><td className="positive">{fmt(row.profit)}</td><td>{fmt(row.close)}</td></tr>)}</tbody></table></div><p className="hint">* Даты показаны предварительно от сегодняшнего дня по Москве. При запуске план фиксирует дату и весь график. До нажатия кнопки никаких данных не записывается.</p></section>
