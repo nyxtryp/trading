@@ -5,17 +5,9 @@
   "schedules": {
     "coin-baseline-collector": {
       "schedule": "*/15 * * * *",
-      "function": "app/api/coins/collect",
+      "path": "/api/coins/collect",
+      "requestMethod": "POST",
       "timezone": "UTC"
-    }
-  },
-  "functions": {
-    "app/api/coins/collect/route.ts": {
-      "experimentalTriggers": [
-        {
-          "type": "schedule/v1beta"
-        }
-      ]
     }
   }
 }
