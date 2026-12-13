@@ -180,9 +180,10 @@ export async function GET() {
       const breakout = resistance > 0 && price > resistance * 1.001;
       const social = socialMap.get(symbol.replace(/USDT$/, "").toUpperCase()) ?? { profiles: 0, boosts: 0, takeovers: 0, links: 0, score: 0 };
       const sustainedRise = change3h >= 1.2 && change1h > 0.25 && sustainedVolumeRatio >= 1.15;
+      const smoothTrend = change3h >= 0.8 && change1h > 0.15 && takerBuyRatio >= 0.5;
       const earlyAcceleration = change1h >= 0.7 && change15m > 0.1 && (v5 >= 1.15 || takerBuyRatio >= 0.53);
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
-        sustainedRise || earlyAcceleration || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
+        sustainedRise || smoothTrend || earlyAcceleration || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
       if (!anomaly) return null;
       return { ticker, symbol, price, funding, v1, v5, v15, sustainedVolumeRatio, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social };
@@ -209,7 +210,7 @@ export async function GET() {
       if (item.sustainedVolumeRatio >= 1.2) signals.push(`Устойчивое ускорение объёма: ${round(item.sustainedVolumeRatio, 2)}× за последние 15 минут`);
       if (item.oiChange1h !== null && item.oiChange1h >= 0.5) signals.push(`Open Interest Binance Futures: +${round(item.oiChange1h)}% за час`);
       if (item.takerBuyRatio >= 0.53) signals.push(`Преобладают агрессивные покупки: ${round(item.takerBuyRatio * 100, 1)}%`);
-      if (item.change3h >= 1) signals.push(`Плавное движение вверх за 3 часа: +${round(item.change3h)}%`);
+      if (item.change3h >= 0.8 && item.change1h > 0.15 && item.takerBuyRatio >= 0.5) signals.push(`Устойчивый восходящий разгон: +${round(item.change3h)}% за 3ч, +${round(item.change1h)}% за 1ч`);
       if (item.social.profiles || item.social.boosts || item.social.takeovers) signals.push(`Социальный след DEX: профили ${item.social.profiles}, бусты ${item.social.boosts}, community takeover ${item.social.takeovers}`);
       if (item.nearResistance) signals.push("Цена поджимается к верхней границе диапазона");
       if (item.breakout) signals.push("Цена выше локального максимума 5m");
@@ -225,7 +226,7 @@ export async function GET() {
       const score = Math.max(0, Math.min(100, Math.round(volumeScore + sustainedScore + oiScore + buyerScore + momentumScore + structureScore + socialScore + timeframeScore - (bearish ? 18 : 0))));
       const extended = item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
       const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
-      const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2) && (item.oiChange1h ?? 0) >= 0.4;
+      const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || (item.change3h >= 0.8 && item.change1h > 0.15 && item.takerBuyRatio >= 0.5)) && ((item.oiChange1h ?? 0) >= 0.4 || (item.change3h >= 0.8 && item.change1h > 0.15 && item.takerBuyRatio >= 0.5));
       const stage: Candidate["stage"] = bearish ? "bearish" : extended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
       const structure = item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : "Ранняя аномалия";
       const stop = Math.min(item.price * 0.99, item.support > 0 && item.support < item.price ? item.support * 0.997 : item.price * 0.99);
