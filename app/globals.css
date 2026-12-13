@@ -130,3 +130,7 @@ tr.day-future{color:#8290a5}
   .coin-score-wrap{max-width:48%}
   .coin-quick-stats{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:9px}
 }
+
+/* Five compact indicators on pump-watch cards */
+.coin-quick-stats{grid-template-columns:repeat(5,minmax(0,1fr))}
+@media(max-width:600px){.coin-quick-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
