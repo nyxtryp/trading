@@ -296,20 +296,20 @@ export async function GET() {
         extension15m: round(item.change15m), social: item.social,
       };
     });
-    const stagePriority = (stage: Candidate["stage"]) => stage === "early" ? 0 : stage === "pre-pump" ? 1 : stage === "impulse" ? 2 : stage === "pullback" ? 3 : stage === "extended" ? 4 : 5;
+    const stagePriority = (stage: Candidate["stage"]) => stage === "early" ? 0 : stage === "pre-pump" ? 1 : stage === "pullback" ? 2 : stage === "impulse" ? 3 : stage === "extended" ? 4 : 5;
     candidates.sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score);
     const buckets = {
-      early: candidates.filter(x => x.stage === "early").slice(0, 35),
-      prePump: candidates.filter(x => x.stage === "pre-pump").slice(0, 20),
-      impulse: candidates.filter(x => x.stage === "impulse").slice(0, 10),
+      early: candidates.filter(x => x.stage === "early").slice(0, 25),
+      prePump: candidates.filter(x => x.stage === "pre-pump").slice(0, 15),
+      impulse: candidates.filter(x => x.stage === "impulse").slice(0, 6),
       pullback: candidates.filter(x => x.stage === "pullback").sort((a, b) => b.change3h - a.change3h).slice(0, 20),
-      extended: candidates.filter(x => x.stage === "extended").sort((a, b) => b.change3h - a.change3h).slice(0, 15),
-      bearish: candidates.filter(x => x.stage === "bearish").slice(0, 10),
+      extended: candidates.filter(x => x.stage === "extended").sort((a, b) => b.change3h - a.change3h).slice(0, 6),
+      bearish: candidates.filter(x => x.stage === "bearish").slice(0, 4),
     };
     const picked = new Set([...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.pullback, ...buckets.extended, ...buckets.bearish].map(x => x.symbol));
-    const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.pullback, ...buckets.extended, ...buckets.bearish,
+    const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.pullback, ...buckets.impulse, ...buckets.extended, ...buckets.bearish,
       ...candidates.filter(x => !picked.has(x.symbol)).sort((a, b) => b.score - a.score).slice(0, 15)]
-      .sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score).slice(0, 100);
+      .sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score).slice(0, 70);
     return NextResponse.json({
       checkedAt, source: "Binance USDⓈ-M Futures + free DexScreener discovery feeds",
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
