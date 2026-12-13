@@ -102,7 +102,12 @@ export async function GET(request: Request) {
     }
 
     const actual = initial + totalPnl;
+    // The current day is still open. Keep today's planned close visible, but
+    // calculate bank/lag against the last fully completed day's target.
+    // Once the plan has ended, use the final planned close as the baseline.
     const target = plannedClose(initial, rate, currentDay);
+    const bankBaselineDay = rawDay > duration ? duration : Math.max(0, currentDay - 1);
+    const bankBaseline = plannedClose(initial, rate, bankBaselineDay);
     const totalAdjustments = data.adjustments.reduce((sum, item) => sum + item.amount, 0);
     // Count only prepaid days whose dates have not arrived yet. On the day itself,
     // the reserve is consumed automatically; the row remains bank_closed and is never charged twice.
@@ -111,7 +116,7 @@ export async function GET(request: Request) {
       started: true,
       settings: { initialCapital: initial, dailyRate: rate, duration, startDate: s.start_date },
       today, currentDay, actualCapital: actual, plannedCapital: target,
-      bank: Math.max(0, actual - target - totalAdjustments), lag: Math.max(0, target - actual),
+      bank: Math.max(0, actual - bankBaseline - totalAdjustments), lag: Math.max(0, bankBaseline - actual),
       totalPnl, totalAdjustments, freeDays, todayPnl: daily[today]?.pnl || 0, todayTrades: daily[today]?.count || 0,
       finished: rawDay > duration, plan, trades,
     });
