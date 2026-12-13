@@ -2,46 +2,64 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
+
 type Kline = (string | number)[];
+type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
 type Candidate = {
-  symbol: string; price: number; change24h: number; quoteVolume24h: number;
-  volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number;
+  symbol: string; price: number; change24h: number; change3h: number; quoteVolume24h: number;
+  volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number; sustainedVolumeRatio: number;
   oiChange1h: number | null; funding: number | null; takerBuyRatio: number;
   support: number; resistance: number; change1m: number; change5m: number;
   change15m: number; change1h: number; score: number; signals: string[];
   entry: number; stop: number; target: number; structure: string;
   stage: "early" | "pre-pump" | "impulse" | "extended" | "bearish";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
-  extension15m: number;
+  extension15m: number; social: SocialSignal;
 };
+type Ticker = { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string };
+type ExchangeSymbol = { symbol: string; quoteAsset: string; contractType: string; status: string; onboardDate?: number };
 const API = "https://fapi.binance.com";
+const DEX = "https://api.dexscreener.com";
 const number = (v: unknown) => Number(v ?? 0);
 const round = (v: number, digits = 2) => Number(v.toFixed(digits));
-async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(API + path, { cache: "no-store", signal: AbortSignal.timeout(14000) });
-  if (!response.ok) throw new Error(`Binance returned ${response.status} for ${path.split("?")[0]}`);
+async function getJson<T>(base: string, path: string, timeout = 12000): Promise<T> {
+  const response = await fetch(base + path, { cache: "no-store", signal: AbortSignal.timeout(timeout) });
+  if (!response.ok) throw new Error(`HTTP ${response.status} for ${path.split("?")[0]}`);
   return response.json() as Promise<T>;
 }
 function closedCandles(data: Kline[]) { return data.slice(0, -1); }
+function median(values: number[]) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
 function volumeRatio(data: Kline[], lookback: number) {
   const candles = closedCandles(data);
   if (candles.length < lookback + 1) return 0;
-  const last = number(candles[candles.length - 1][7]);
-  const prior = candles.slice(-(lookback + 1), -1);
-  const avg = prior.reduce((sum, k) => sum + number(k[7]), 0) / prior.length;
-  return avg > 0 ? last / avg : 0;
+  const current = number(candles[candles.length - 1][7]);
+  const baseline = median(candles.slice(-(lookback + 1), -1).map(k => number(k[7])));
+  return baseline > 0 ? current / baseline : 0;
 }
 function returnPct(data: Kline[], periods: number) {
   const candles = closedCandles(data);
-  if (candles.length < periods) return 0;
-  const first = number(candles[candles.length - periods][1]);
-  const last = number(candles[candles.length - 1][4]);
-  return first > 0 ? (last / first - 1) * 100 : 0;
+  if (candles.length <= periods) return 0;
+  const previousClose = number(candles[candles.length - periods - 1][4]);
+  const lastClose = number(candles[candles.length - 1][4]);
+  return previousClose > 0 ? (lastClose / previousClose - 1) * 100 : 0;
 }
-function buyRatio(data: Kline[]) {
+function recentVolumeAcceleration(data: Kline[]) {
   const candles = closedCandles(data);
-  const last = candles[candles.length - 1];
-  return last ? number(last[10]) / Math.max(number(last[7]), 1) : 0;
+  if (candles.length < 22) return 0;
+  const recent = candles.slice(-3).map(k => number(k[7]));
+  const baseline = median(candles.slice(-21, -3).map(k => number(k[7])));
+  return baseline > 0 ? (recent.reduce((a, b) => a + b, 0) / recent.length) / baseline : 0;
+}
+function aggregateBuyRatio(data: Kline[]) {
+  const candles = closedCandles(data).slice(-3);
+  const quoteVolume = candles.reduce((sum, k) => sum + number(k[7]), 0);
+  const takerBuy = candles.reduce((sum, k) => sum + number(k[10]), 0);
+  return quoteVolume > 0 ? takerBuy / quoteVolume : 0.5;
 }
 async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
@@ -55,104 +73,190 @@ async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => 
   }));
   return results;
 }
+type DexFeedItem = { chainId?: string; tokenAddress?: string; description?: string | null; links?: { type?: string; label?: string; url?: string }[] };
+type DexPair = { chainId?: string; baseToken?: { address?: string; symbol?: string }; liquidity?: { usd?: number } | null; volume?: { h24?: number } };
+async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
+  const empty = new Map<string, SocialSignal>();
+  try {
+    const [profiles, boosts, takeovers, topBoosts] = await Promise.all([
+      getJson<DexFeedItem[]>(DEX, "/token-profiles/latest/v1", 8000).catch(() => []),
+      getJson<DexFeedItem[]>(DEX, "/token-boosts/latest/v1", 8000).catch(() => []),
+      getJson<DexFeedItem[]>(DEX, "/community-takeovers/latest/v1", 8000).catch(() => []),
+      getJson<DexFeedItem[]>(DEX, "/token-boosts/top/v1", 8000).catch(() => []),
+    ]);
+    const kinds = new Map<string, { chainId: string; address: string; profiles: number; boosts: number; takeovers: number; links: number }>();
+    const add = (items: DexFeedItem[], kind: "profiles" | "boosts" | "takeovers") => {
+      for (const item of items.slice(0, 100)) {
+        if (!item.chainId || !item.tokenAddress) continue;
+        const key = item.chainId + ":" + item.tokenAddress.toLowerCase();
+        const entry = kinds.get(key) ?? { chainId: item.chainId, address: item.tokenAddress, profiles: 0, boosts: 0, takeovers: 0, links: 0 };
+        entry[kind] += 1;
+        entry.links = Math.max(entry.links, (item.links ?? []).filter(link => /twitter|x\.com|t\.me|telegram|discord/i.test(link.url ?? "")).length);
+        kinds.set(key, entry);
+      }
+    };
+    add(profiles, "profiles"); add(boosts, "boosts"); add(topBoosts, "boosts"); add(takeovers, "takeovers");
+    const groups = new Map<string, typeof kinds extends Map<string, infer V> ? V[] : never>();
+    for (const item of kinds.values()) {
+      const list = groups.get(item.chainId) ?? [];
+      if (list.length < 60) list.push(item);
+      groups.set(item.chainId, list);
+    }
+    const lookups = [...groups.entries()].flatMap(([chain, items]) => {
+      const chunks: typeof items[] = [];
+      for (let i = 0; i < items.length; i += 30) chunks.push(items.slice(i, i + 30));
+      return chunks.map(async chunk => {
+        const pairs = await getJson<DexPair[]>(DEX, `/tokens/v1/${encodeURIComponent(chain)}/${chunk.map(x => x.address).join(",")}`, 9000).catch(() => []);
+        for (const pair of pairs) {
+          const address = pair.baseToken?.address?.toLowerCase();
+          const source = chunk.find(x => x.address.toLowerCase() === address);
+          const symbol = pair.baseToken?.symbol?.toUpperCase();
+          if (!source || !symbol || (pair.liquidity?.usd ?? 0) < 25000 || (pair.volume?.h24 ?? 0) < 10000) continue;
+          const previous = empty.get(symbol) ?? { profiles: 0, boosts: 0, takeovers: 0, links: 0, score: 0 };
+          previous.profiles = Math.max(previous.profiles, source.profiles);
+          previous.boosts = Math.max(previous.boosts, source.boosts);
+          previous.takeovers = Math.max(previous.takeovers, source.takeovers);
+          previous.links = Math.max(previous.links, source.links);
+          previous.score = Math.min(12, previous.profiles * 2 + previous.boosts * 4 + previous.takeovers * 3 + Math.min(2, previous.links));
+          empty.set(symbol, previous);
+        }
+      });
+    });
+    await Promise.all(lookups);
+  } catch { /* social feeds are optional; market scan must still work */ }
+  return empty;
+}
+
 export async function GET() {
   const checkedAt = new Date().toISOString();
   try {
-    const [exchange, tickers, premiums] = await Promise.all([
-      getJson<{ symbols: { symbol: string; quoteAsset: string; contractType: string; status: string }[] }>("/fapi/v1/exchangeInfo"),
-      getJson<{ symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string }[]>("/fapi/v1/ticker/24hr"),
-      getJson<{ symbol: string; lastFundingRate: string }[]>("/fapi/v1/premiumIndex"),
+    const [exchange, tickers, premiums, socialMap] = await Promise.all([
+      getJson<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo"),
+      getJson<Ticker[]>(API, "/fapi/v1/ticker/24hr"),
+      getJson<{ symbol: string; lastFundingRate: string }[]>(API, "/fapi/v1/premiumIndex"),
+      fetchSocialSignals(),
     ]);
-    const allowed = new Set(exchange.symbols.filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING").map(s => s.symbol));
+    const allowed = new Map(exchange.symbols
+      .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
+      .map(s => [s.symbol, s]));
+    const valid = tickers.filter(t => allowed.has(t.symbol) && number(t.quoteVolume) >= 200_000);
+    const volumeLeaders = [...valid].sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 200);
+    const momentumLeaders = [...valid].sort((a, b) => number(b.priceChangePercent) - number(a.priceChangePercent)).slice(0, 110);
+    const recentlyListed = [...valid].filter(t => {
+      const onboard = allowed.get(t.symbol)?.onboardDate ?? 0;
+      return onboard > 0 && Date.now() - onboard < 45 * 86400000;
+    }).sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 80);
+    const selected = new Map<string, Ticker>();
+    for (const t of [...volumeLeaders, ...momentumLeaders, ...recentlyListed]) selected.set(t.symbol, t);
+    const universe = [...selected.values()].sort((a, b) => {
+      const rankA = Math.log10(Math.max(1, number(a.quoteVolume))) * 2 + Math.max(0, number(a.priceChangePercent)) * 0.12;
+      const rankB = Math.log10(Math.max(1, number(b.quoteVolume))) * 2 + Math.max(0, number(b.priceChangePercent)) * 0.12;
+      return rankB - rankA;
+    }).slice(0, 320);
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
-    const universe = tickers.filter(t => allowed.has(t.symbol) && number(t.quoteVolume) >= 1_000_000)
-      .sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 120);
     let processedCount = 0;
-    const scanned = await pool(universe, 12, async ticker => {
+    const raw = await pool(universe, 24, async ticker => {
       const symbol = ticker.symbol;
-      const [m1, m5, m15, h1, oi] = await Promise.all([
-        getJson<Kline[]>(`/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=36`),
-        getJson<Kline[]>(`/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=25`),
-        getJson<Kline[]>(`/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=20`),
-        getJson<Kline[]>(`/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=8`),
-        getJson<{ sumOpenInterest: string; timestamp: number }[]>(`/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`).catch(() => []),
+      const [m1, m5, m15, h1] = await Promise.all([
+        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`),
+        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`),
+        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`),
+        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=6`),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 5) return null;
       processedCount++;
-      const v1 = volumeRatio(m1, 30), v5 = volumeRatio(m5, 20), v15 = volumeRatio(m15, 15);
+      const v1 = volumeRatio(m1, 60), v5 = volumeRatio(m5, 36), v15 = volumeRatio(m15, 18);
+      const sustainedVolumeRatio = recentVolumeAcceleration(m5);
       const change1m = returnPct(m1, 1), change5m = returnPct(m5, 1);
-      const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1);
-      const takerBuyRatio = buyRatio(m5), price = number(ticker.lastPrice);
+      const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1), change3h = returnPct(h1, 3);
+      const takerBuyRatio = aggregateBuyRatio(m5), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
       const closed5 = closedCandles(m5);
-      const support = Math.min(...closed5.slice(-20).map(k => number(k[3])));
-      const resistance = Math.max(...closed5.slice(-20).map(k => number(k[2])));
+      const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
+      const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
+      const nearResistance = resistance > 0 && price <= resistance * 1.012 && price >= resistance * 0.975;
+      const nearSupport = support > 0 && price >= support && price <= support * 1.02;
+      const breakout = resistance > 0 && price > resistance * 1.001;
+      const social = socialMap.get(symbol.replace(/USDT$/, "").toUpperCase()) ?? { profiles: 0, boosts: 0, takeovers: 0, links: 0, score: 0 };
+      const sustainedRise = change3h >= 1.2 && change1h > 0.25 && sustainedVolumeRatio >= 1.15;
+      const earlyAcceleration = change1h >= 0.7 && change15m > 0.1 && (v5 >= 1.15 || takerBuyRatio >= 0.53);
+      const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
+        sustainedRise || earlyAcceleration || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
+        (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
+      if (!anomaly) return null;
+      return { ticker, symbol, price, funding, v1, v5, v15, sustainedVolumeRatio, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social };
+    });
+    const preliminary = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
+    const withOi = await pool(preliminary, 18, async item => {
+      const oi = await getJson<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${item.symbol}&period=5m&limit=13`).catch(() => []);
       const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0
         ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
-      const nearResistance = resistance > 0 && price <= resistance * 1.008 && price >= resistance * 0.985;
-      const nearSupport = support > 0 && price >= support && price <= support * 1.015;
-      const breakout = resistance > 0 && price > resistance * 1.001;
-      const signals: string[] = [];
-      if (v1 >= 2) signals.push(`Объём 1m: ${round(v1, 1)}× от собственной нормы`);
-      if (v5 >= 1.8) signals.push(`Объём 5m: ${round(v5, 1)}× от собственной нормы`);
-      if (v15 >= 1.8) signals.push(`Объём 15m: ${round(v15, 1)}× от собственной нормы`);
-      if (oiChange1h !== null && oiChange1h >= 0.8) signals.push(`Open Interest Binance Futures: +${round(oiChange1h)}% за час`);
-      if (takerBuyRatio >= 0.56) signals.push(`Преобладают покупки taker: ${round(takerBuyRatio * 100, 1)}%`);
-      if (funding !== null && funding <= 0.00005) signals.push("Funding пока не перегрет в сторону LONG");
-      if (nearResistance) signals.push("Цена сжалась у верхней границы диапазона");
-      if (breakout) signals.push("Цена вышла выше локального максимума 5m");
-      if (change1m > 0.12 && change5m > 0) signals.push("Краткосрочное ускорение цены подтверждено на 1m/5m");
-      const anomaly = v1 >= 2.5 || v5 >= 2 || v15 >= 2 || (oiChange1h !== null && oiChange1h >= 1.2) ||
-        (takerBuyRatio >= 0.64 && change1m > 0) || (change1m >= 0.35 && change5m > 0.25);
-      if (!anomaly) return null;
-      const bearish = change1m <= -2 || change5m <= -2 ||
-        (change1m <= -0.8 && takerBuyRatio < 0.45) ||
-        (change5m <= -1.2 && takerBuyRatio < 0.48) ||
-        (price < support * 0.999 && takerBuyRatio < 0.48 && change5m < 0) ||
-        (takerBuyRatio < 0.45 && change5m < 0 && change15m < 0);
-      if (bearish) signals.push("Аномалия сопровождается давлением продавцов — не LONG-кандидат");
-      const volumeScore = Math.min(28, Math.max(v1 / 4, v5 / 4, v15 / 4) * 28);
-      const oiScore = oiChange1h === null ? 0 : Math.min(24, Math.max(0, oiChange1h) * 6);
-      const buyerScore = Math.max(0, Math.min(18, (takerBuyRatio - 0.5) * 100));
-      const momentumScore = Math.max(0, Math.min(12, change1m * 12 + change5m * 2));
-      const fundingScore = funding === null ? 0 : funding <= 0 ? 5 : funding <= 0.00005 ? 4 : funding <= 0.0001 ? 2 : 0;
-      const structureScore = (nearResistance ? 5 : 0) + (nearSupport ? 3 : 0) + (breakout ? 2 : 0);
-      const timeframeScore = (change1h > 0 ? 2 : 0) + (change15m > 0 ? 2 : 0) + (change5m > 0 ? 2 : 0) + (change1m > 0 ? 2 : 0);
-      const score = Math.max(0, Math.min(100, Math.round(volumeScore + oiScore + buyerScore + momentumScore + fundingScore + structureScore + timeframeScore - (bearish ? 25 : 0))));
-      const alreadyExtended = change15m >= 5 || change1h >= 12;
-      const impulse = change5m >= 0.7 || (change1m >= 0.35 && v1 >= 2.5);
-      const prePump = !alreadyExtended && (nearResistance || nearSupport) && (oiChange1h ?? 0) >= 0.8;
-      const stage: Candidate["stage"] = bearish ? "bearish" : alreadyExtended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
-      const structure = breakout ? "Ранний выход выше локального максимума" : nearResistance ? "Поджатие к сопротивлению" : nearSupport ? "Реакция от поддержки" : "Аномалия без завершённой структуры";
-      const entry = price;
-      const stop = Math.min(price * 0.99, support > 0 && support < price ? support * 0.997 : price * 0.99);
-      return {
-        symbol, price, change24h: number(ticker.priceChangePercent), quoteVolume24h: number(ticker.quoteVolume),
-        volumeRatio1m: round(v1, 2), volumeRatio5m: round(v5, 2), volumeRatio15m: round(v15, 2),
-        oiChange1h: oiChange1h === null ? null : round(oiChange1h), funding, takerBuyRatio: round(takerBuyRatio, 4),
-        support, resistance, change1m: round(change1m), change5m: round(change5m), change15m: round(change15m), change1h: round(change1h),
-        score, signals, entry, stop, target: entry * 1.01, structure, stage, extension15m: round(change15m),
-        timeframeStatus: {
-          "1h": change1h > 0 ? "Рост" : "Слабость/снижение",
-          "15m": change15m > 0 ? "Рост" : "Слабость/снижение",
-          "5m": change5m > 0 ? "Рост" : "Слабость/снижение",
-          "1m": change1m > 0 ? "Рост" : "Слабость/снижение",
-        },
-      } satisfies Candidate;
+      return { ...item, oiChange1h };
     });
-    const priority = (stage: Candidate["stage"]) => stage === "bearish" || stage === "extended" ? 1 : 0;
-    const candidates = scanned.filter((x): x is Candidate => Boolean(x))
-      .sort((a, b) => priority(a.stage) - priority(b.stage) || b.score - a.score).slice(0, 40);
+    const candidates: Candidate[] = withOi.map(item => {
+      const bearish = item.change1m <= -1.2 || item.change5m <= -1.8 ||
+        (item.change1m <= -0.45 && item.takerBuyRatio < 0.44) ||
+        (item.change5m <= -0.8 && item.takerBuyRatio < 0.46) ||
+        (item.price < item.support * 0.997 && item.takerBuyRatio < 0.48 && item.change5m < 0) ||
+        (item.takerBuyRatio < 0.44 && item.change5m < 0 && item.change15m < 0);
+      const signals: string[] = [];
+      if (item.v1 >= 1.6) signals.push(`Объём 1m: ${round(item.v1, 1)}× от медианы часа`);
+      if (item.v5 >= 1.4) signals.push(`Объём 5m: ${round(item.v5, 1)}× от медианы трёх часов`);
+      if (item.v15 >= 1.35) signals.push(`Объём 15m: ${round(item.v15, 1)}× от медианы 4.5 часов`);
+      if (item.sustainedVolumeRatio >= 1.2) signals.push(`Устойчивое ускорение объёма: ${round(item.sustainedVolumeRatio, 2)}× за последние 15 минут`);
+      if (item.oiChange1h !== null && item.oiChange1h >= 0.5) signals.push(`Open Interest Binance Futures: +${round(item.oiChange1h)}% за час`);
+      if (item.takerBuyRatio >= 0.53) signals.push(`Преобладают агрессивные покупки: ${round(item.takerBuyRatio * 100, 1)}%`);
+      if (item.change3h >= 1) signals.push(`Плавное движение вверх за 3 часа: +${round(item.change3h)}%`);
+      if (item.social.profiles || item.social.boosts || item.social.takeovers) signals.push(`Социальный след DEX: профили ${item.social.profiles}, бусты ${item.social.boosts}, community takeover ${item.social.takeovers}`);
+      if (item.nearResistance) signals.push("Цена поджимается к верхней границе диапазона");
+      if (item.breakout) signals.push("Цена выше локального максимума 5m");
+      if (bearish) signals.push("Есть давление продавцов — наблюдать, не входить в LONG");
+      const volumeScore = Math.min(26, Math.max(item.v1 / 3, item.v5 / 2.5, item.v15 / 2.5) * 26);
+      const sustainedScore = Math.min(16, Math.max(0, item.sustainedVolumeRatio - 1) * 20);
+      const oiScore = item.oiChange1h === null ? 0 : Math.min(18, Math.max(0, item.oiChange1h) * 4);
+      const buyerScore = Math.max(0, Math.min(16, (item.takerBuyRatio - 0.5) * 100));
+      const momentumScore = Math.min(12, Math.max(0, item.change1m * 5 + item.change5m * 1.5 + item.change15m));
+      const structureScore = (item.nearResistance ? 4 : 0) + (item.nearSupport ? 2 : 0) + (item.breakout ? 2 : 0);
+      const socialScore = item.social.score;
+      const timeframeScore = (item.change1h > 0 ? 1 : 0) + (item.change15m > 0 ? 1 : 0) + (item.change5m > 0 ? 1 : 0) + (item.change1m > 0 ? 1 : 0);
+      const score = Math.max(0, Math.min(100, Math.round(volumeScore + sustainedScore + oiScore + buyerScore + momentumScore + structureScore + socialScore + timeframeScore - (bearish ? 18 : 0))));
+      const extended = item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
+      const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
+      const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2) && (item.oiChange1h ?? 0) >= 0.4;
+      const stage: Candidate["stage"] = bearish ? "bearish" : extended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
+      const structure = item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : "Ранняя аномалия";
+      const stop = Math.min(item.price * 0.99, item.support > 0 && item.support < item.price ? item.support * 0.997 : item.price * 0.99);
+      return {
+        symbol: item.symbol, price: item.price, change24h: number(item.ticker.priceChangePercent), change3h: round(item.change3h),
+        quoteVolume24h: number(item.ticker.quoteVolume), volumeRatio1m: round(item.v1, 2), volumeRatio5m: round(item.v5, 2),
+        volumeRatio15m: round(item.v15, 2), sustainedVolumeRatio: round(item.sustainedVolumeRatio, 2),
+        oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h), funding: item.funding,
+        takerBuyRatio: round(item.takerBuyRatio, 4), support: item.support, resistance: item.resistance,
+        change1m: round(item.change1m), change5m: round(item.change5m), change15m: round(item.change15m), change1h: round(item.change1h),
+        score, signals, entry: item.price, stop, target: item.price * 1.01, structure, stage,
+        timeframeStatus: {
+          "1h": item.change1h > 0 ? "Рост" : "Слабость/снижение",
+          "15m": item.change15m > 0 ? "Рост" : "Слабость/снижение",
+          "5m": item.change5m > 0 ? "Рост" : "Слабость/снижение",
+          "1m": item.change1m > 0 ? "Рост" : "Слабость/снижение",
+        },
+        extension15m: round(item.change15m), social: item.social,
+      };
+    });
+    const stagePriority = (stage: Candidate["stage"]) => stage === "early" ? 0 : stage === "pre-pump" ? 1 : stage === "impulse" ? 2 : stage === "extended" ? 3 : 4;
+    candidates.sort((a, b) => stagePriority(a.stage) - stagePriority(b.stage) || b.score - a.score);
     return NextResponse.json({
-      checkedAt, source: "Binance USDⓈ-M Futures public market data",
+      checkedAt, source: "Binance USDⓈ-M Futures + free DexScreener discovery feeds",
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
-      unavailableCount: Math.max(0, universe.length - processedCount), candidates,
+      unavailableCount: Math.max(0, universe.length - processedCount), candidates: candidates.slice(0, 80),
+      socialFeedCount: socialMap.size,
       limitations: [
-        "Социальные упоминания, уникальные авторы и обсуждения пока не подключены: бесплатного надёжного общего источника для них в этом сканере нет.",
-        "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель помечается как недоступный.",
-        "Объём сравнивается с предыдущими закрытыми свечами этой же монеты на 1m, 5m и 15m — это отклонение от её собственной недавней нормы.",
-        "Аномалии с явным давлением продавцов остаются видимыми для наблюдения, но помечаются отдельно и опускаются ниже LONG-направленных кандидатов.",
-        "1H/15M/5M/1M показывают направление структуры, но не заменяют полноценный анализ стакана, CVD и ликвидаций.",
+        "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit.",
+        "Для подсчёта реальных упоминаний, авторов и скорости обсуждений нужны доступы к API социальных платформ; Reddit Data API требует OAuth, X API имеет ограничения доступа.",
+        "Сканируется расширенный динамический список: лидеры оборота, положительной динамики и недавно добавленные фьючерсные контракты. Это шире прежних 120 монет, но не абсолютно все контракты.",
+        "Сравнение объёма использует медиану предыдущих свечей той же монеты. Дополнительно измеряется устойчивое ускорение последних 15 минут и изменение цены за 3 часа — это помогает увидеть плавный разгон.",
+        "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель остаётся недоступным.",
+        "Сканер автоматически повторяет поиск раз в 3 минуты только пока страница открыта. Между закрытием страницы и следующим открытием фоновое наблюдение не ведётся.",
         "Стоп и цель +1% — ценовые ориентиры, не расчёт размера позиции, комиссий или риска капитала. Сканер не является торговым сигналом."
       ],
     }, { headers: { "Cache-Control": "no-store, max-age=0" } });
@@ -160,3 +264,4 @@ export async function GET() {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Не удалось получить данные Binance", checkedAt }, { status: 502 });
   }
 }
+function change24hPositive(ticker: Ticker) { return number(ticker.priceChangePercent) > 0; }
