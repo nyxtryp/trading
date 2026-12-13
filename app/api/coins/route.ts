@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
-
 type Kline = (string | number)[];
 type Candidate = {
   symbol: string; price: number; change24h: number; quoteVolume24h: number;
@@ -15,11 +14,9 @@ type Candidate = {
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number;
 };
-
 const API = "https://fapi.binance.com";
 const number = (v: unknown) => Number(v ?? 0);
 const round = (v: number, digits = 2) => Number(v.toFixed(digits));
-
 async function getJson<T>(path: string): Promise<T> {
   const response = await fetch(API + path, { cache: "no-store", signal: AbortSignal.timeout(14000) });
   if (!response.ok) throw new Error(`Binance returned ${response.status} for ${path.split("?")[0]}`);
@@ -42,7 +39,8 @@ function returnPct(data: Kline[], periods: number) {
   return first > 0 ? (last / first - 1) * 100 : 0;
 }
 function buyRatio(data: Kline[]) {
-  const last = closedCandles(data)[closedCandles(data).length - 1];
+  const candles = closedCandles(data);
+  const last = candles[candles.length - 1];
   return last ? number(last[10]) / Math.max(number(last[7]), 1) : 0;
 }
 async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
@@ -52,13 +50,11 @@ async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => 
     while (true) {
       const index = cursor++;
       if (index >= items.length) return;
-      try { results[index] = await worker(items[index]); }
-      catch { results[index] = null as R; }
+      try { results[index] = await worker(items[index]); } catch { results[index] = null as R; }
     }
   }));
   return results;
 }
-
 export async function GET() {
   const checkedAt = new Date().toISOString();
   try {
@@ -71,7 +67,6 @@ export async function GET() {
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
     const universe = tickers.filter(t => allowed.has(t.symbol) && number(t.quoteVolume) >= 1_000_000)
       .sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 120);
-
     let processedCount = 0;
     const scanned = await pool(universe, 12, async ticker => {
       const symbol = ticker.symbol;
@@ -87,8 +82,7 @@ export async function GET() {
       const v1 = volumeRatio(m1, 30), v5 = volumeRatio(m5, 20), v15 = volumeRatio(m15, 15);
       const change1m = returnPct(m1, 1), change5m = returnPct(m5, 1);
       const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1);
-      const takerBuyRatio = buyRatio(m5);
-      const price = number(ticker.lastPrice);
+      const takerBuyRatio = buyRatio(m5), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
       const closed5 = closedCandles(m5);
       const support = Math.min(...closed5.slice(-20).map(k => number(k[3])));
@@ -108,16 +102,15 @@ export async function GET() {
       if (nearResistance) signals.push("Цена сжалась у верхней границы диапазона");
       if (breakout) signals.push("Цена вышла выше локального максимума 5m");
       if (change1m > 0.12 && change5m > 0) signals.push("Краткосрочное ускорение цены подтверждено на 1m/5m");
-
       const anomaly = v1 >= 2.5 || v5 >= 2 || v15 >= 2 || (oiChange1h !== null && oiChange1h >= 1.2) ||
         (takerBuyRatio >= 0.64 && change1m > 0) || (change1m >= 0.35 && change5m > 0.25);
       if (!anomaly) return null;
-
-      const bearish = (change1m <= -0.8 && takerBuyRatio < 0.45) ||
+      const bearish = change1m <= -2 || change5m <= -2 ||
+        (change1m <= -0.8 && takerBuyRatio < 0.45) ||
         (change5m <= -1.2 && takerBuyRatio < 0.48) ||
-        (price < support * 0.999 && takerBuyRatio < 0.48 && change5m < 0);
+        (price < support * 0.999 && takerBuyRatio < 0.48 && change5m < 0) ||
+        (takerBuyRatio < 0.45 && change5m < 0 && change15m < 0);
       if (bearish) signals.push("Аномалия сопровождается давлением продавцов — не LONG-кандидат");
-
       const volumeScore = Math.min(28, Math.max(v1 / 4, v5 / 4, v15 / 4) * 28);
       const oiScore = oiChange1h === null ? 0 : Math.min(24, Math.max(0, oiChange1h) * 6);
       const buyerScore = Math.max(0, Math.min(18, (takerBuyRatio - 0.5) * 100));
@@ -126,7 +119,6 @@ export async function GET() {
       const structureScore = (nearResistance ? 5 : 0) + (nearSupport ? 3 : 0) + (breakout ? 2 : 0);
       const timeframeScore = (change1h > 0 ? 2 : 0) + (change15m > 0 ? 2 : 0) + (change5m > 0 ? 2 : 0) + (change1m > 0 ? 2 : 0);
       const score = Math.max(0, Math.min(100, Math.round(volumeScore + oiScore + buyerScore + momentumScore + fundingScore + structureScore + timeframeScore - (bearish ? 25 : 0))));
-
       const alreadyExtended = change15m >= 5 || change1h >= 12;
       const impulse = change5m >= 0.7 || (change1m >= 0.35 && v1 >= 2.5);
       const prePump = !alreadyExtended && (nearResistance || nearSupport) && (oiChange1h ?? 0) >= 0.8;
@@ -148,7 +140,6 @@ export async function GET() {
         },
       } satisfies Candidate;
     });
-
     const priority = (stage: Candidate["stage"]) => stage === "bearish" || stage === "extended" ? 1 : 0;
     const candidates = scanned.filter((x): x is Candidate => Boolean(x))
       .sort((a, b) => priority(a.stage) - priority(b.stage) || b.score - a.score).slice(0, 40);
