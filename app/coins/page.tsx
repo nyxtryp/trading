@@ -83,7 +83,8 @@ export default function CoinSearchPage() {
         const old = previous.get(candidate.symbol);
         previous.set(candidate.symbol, { ...candidate, firstSeen: old?.firstSeen ?? data.checkedAt, lastSeen: data.checkedAt });
       }
-      const merged = [...previous.values()].sort((a, b) => b.score - a.score || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
+      const currentSymbols = new Set(data.candidates.map(candidate => candidate.symbol));
+      const merged = [...previous.values()].sort((a, b) => Number(currentSymbols.has(b.symbol)) - Number(currentSymbols.has(a.symbol)) || b.score - a.score || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
       detectionsRef.current = merged;
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
@@ -116,16 +117,17 @@ export default function CoinSearchPage() {
     </section>
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю расширенный список рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
     {result && !loading && <>
-      <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. Новых сейчас: {result.currentCandidateCount ?? result.candidates.length}. Всего аномалий: {result.totalCandidateCount ?? result.candidates.length}; показано: {result.candidates.length}; скрыто из-за лимита: {result.hiddenCandidateCount ?? 0}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
+      <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. В текущем проходе: {result.currentCandidateCount ?? result.candidates.length}. Всего аномалий: {result.totalCandidateCount ?? result.candidates.length}; показано с историей: {result.candidates.length}; скрыто из-за лимита: {result.hiddenCandidateCount ?? 0}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
       {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Автопоиск продолжится через три минуты. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
           const saved = coin as SavedCandidate;
           const expanded = expandedSymbol === coin.symbol;
+          const activeNow = !!lastRun && saved.lastSeen === lastRun;
           const socialCount = coin.social ? coin.social.profiles + coin.social.boosts + coin.social.takeovers : 0;
           return <article className="panel coin-card" key={coin.symbol}>
             <div className="coin-card-top"><div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div><div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-ready={coin.stage !== "extended" && coin.stage !== "bearish" && coin.stage !== "pullback"} data-stage={coin.stage}>{stageLabel(coin.stage)}</div></div></div>
             <div className="coin-quick-stats"><div><span>Объём 1m</span><b>{coin.volumeRatio1m.toFixed(1)}×</b></div><div><span>Объём 5m</span><b>{coin.volumeRatio5m.toFixed(1)}×</b></div><div><span>Разгон 15m</span><b>{coin.sustainedVolumeRatio.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>DEX social</span><b>{socialCount ? `+${socialCount}` : "—"}</b></div><div><span>Крупные сделки</span><b>{coin.largeTradeSampled ? coin.largeTradeCount : "нет среза"}</b></div><div><span>Сжатие 1H/4H</span><b>{coin.compression1h.toFixed(1)}× / {coin.compression4h.toFixed(1)}×</b></div></div>
-            <div className="coin-age-line">Обнаружена: {ageLabel(saved.firstSeen)} назад · Последний раз: {ageLabel(saved.lastSeen)} назад · 3ч: {pct(coin.change3h)}</div>
+            <div className="coin-age-line"><b>{activeNow ? "Есть в текущем сканировании" : "Историческая находка · сейчас не подтверждена"}</b> · впервые: {ageLabel(saved.firstSeen)} назад · последний раз: {ageLabel(saved.lastSeen)} назад · 3ч: {pct(coin.change3h)}</div>
             <div className="coin-details"><button type="button" className="coin-details-toggle" aria-expanded={expanded} onClick={() => setExpandedSymbol(expanded ? null : coin.symbol)}><span>Сигналы, таймфреймы и уровни</span><span className="coin-toggle-icon">{expanded ? "−" : "+"}</span></button>
               {expanded && <div className="coin-details-content">
                 <div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
