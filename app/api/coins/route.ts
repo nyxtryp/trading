@@ -70,7 +70,7 @@ export async function GET() {
     const scanned = await pool(universe, 8, async ticker => {
       const [klines, oi] = await Promise.all([
         getJson<Kline[]>(`/fapi/v1/klines?symbol=${ticker.symbol}&interval=5m&limit=25`),
-        getJson<{ sumOpenInterest: string; timestamp: number }[]>(`/futures/data/openInterestHist?symbol=${ticker.symbol}&period=5m&limit=13`),
+        getJson<{ sumOpenInterest: string; timestamp: number }[]>(`/futures/data/openInterestHist?symbol=${ticker.symbol}&period=5m&limit=13`).catch(() => []),
       ]);
       if (!klines || klines.length < 22) return null;
       const closed = klines.slice(0, -1);
