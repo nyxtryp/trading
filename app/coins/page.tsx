@@ -11,6 +11,7 @@ type Candidate = {
 };
 type ScanResult = {
   checkedAt: string; source: string; universeSize: number; scannedCount: number;
+  requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number;
   candidates: Candidate[]; limitations: string[]; error?: string;
 };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
@@ -79,7 +80,7 @@ export default function CoinSearchPage() {
       const merged = [...previous.values()].sort((a, b) => b.score - a.score);
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
-      setResult({ ...data, candidates: merged });
+      setResult({ ...data, currentCandidateCount: data.candidates.length, candidates: merged });
       const item: HistoryItem = {
         id: data.checkedAt,
         checkedAt: data.checkedAt,
@@ -128,7 +129,7 @@ export default function CoinSearchPage() {
 
     {result && !loading && <>
       <section className="scan-result-head">
-        <div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Найденные аномалии</h2><p>Проверено {result.scannedCount} из {result.universeSize} наиболее ликвидных USDT-перпетуалов.</p></div>
+        <div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Найденные аномалии</h2><p>Данные получены по {result.scannedCount} из {result.requestedCount ?? result.universeSize} монет; без данных: {result.unavailableCount ?? 0}. Новых аномалий в этом скане: {result.currentCandidateCount ?? result.candidates.length}. Активных обнаружений: {result.candidates.length}.</p></div>
         <div className="result-count"><b>{result.candidates.length}</b><span>кандидатов</span></div>
       </section>
       {result.candidates.length === 0 ? <section className="panel empty-result">
@@ -158,11 +159,11 @@ export default function CoinSearchPage() {
             </div>
             <div className="coin-trade-plan">
               <div className="trade-plan-title">LONG-сценарий <small>{coin.structure}</small></div>
-              {actionable ? <div className="coin-levels trade-levels">
+              {actionable ? <><div className="coin-levels trade-levels">
                 <div><span>Возможная зона входа</span><b>${money(coin.entry)}</b></div>
                 <div><span>Стоп-ориентир</span><b className="negative">${money(coin.stop)}</b></div>
                 <div><span>Цель +1%</span><b className="positive">${money(coin.target)}</b></div>
-              </div> : <p>Пока нет достаточного подтверждения для входа. Следи за удержанием поддержки или пробоем сопротивления с покупателями.</p>}
+              </div><p>Это ценовые ориентиры по 5m, не готовый сигнал и не расчёт риска. Размер позиции, плечо, комиссии и усреднения здесь не учитываются.</p></> : <p>Пока нет достаточного подтверждения для входа. Следи за удержанием поддержки или пробоем сопротивления с покупателями.</p>}
             </div>
 
             </div>}</div>
@@ -181,6 +182,6 @@ export default function CoinSearchPage() {
       <div className="section-head"><div><div className="eyebrow">ЛОКАЛЬНАЯ ИСТОРИЯ</div><h2>Последние проверки</h2></div><button className="history-clear" onClick={() => { setHistory([]); localStorage.removeItem(HISTORY_KEY); }}>Очистить</button></div>
       {history.map(item => <div className="history-row" key={item.id}><span>{new Date(item.checkedAt).toLocaleString("ru-RU")}</span><b>{item.count} найдено</b><span>{item.top.join(", ") || "Аномалий нет"}</span></div>)}
     </section>}
-    <footer>Рыночные данные Binance · Только LONG · Максимальный риск сделки — 1% капитала с учётом всех усреднений и комиссий</footer>
+    <footer>Рыночные данные Binance · Только поиск LONG · Ценовые ориентиры не являются расчётом размера позиции или максимального риска</footer>
   </main>;
 }
