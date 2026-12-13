@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
+export const preferredRegion = "fra1";
 export const maxDuration = 60;
 
 type Kline = (string | number)[];
