@@ -8,6 +8,7 @@ type SocialSignal = { profiles: number; boosts: number; takeovers: number; links
 type Candidate = {
   symbol: string; price: number; change24h: number; change3h: number; quoteVolume24h: number;
   volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number; sustainedVolumeRatio: number;
+  largeTradeCount: number; largeTradeVolumeRatio: number; largeBuyShare: number; compression1h: number; compression4h: number;
   oiChange1h: number | null; funding: number | null; takerBuyRatio: number;
   support: number; resistance: number; change1m: number; change5m: number;
   change15m: number; change1h: number; score: number; signals: string[];
@@ -75,6 +76,23 @@ async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => 
 }
 type DexFeedItem = { chainId?: string; tokenAddress?: string; description?: string | null; links?: { type?: string; label?: string; url?: string }[] };
 type DexPair = { chainId?: string; baseToken?: { address?: string; symbol?: string }; liquidity?: { usd?: number } | null; volume?: { h24?: number } };
+type AggTrade = { p: string; q: string; m: boolean; T: number };
+function rangeCompression(data: Kline[], lookback = 12) {
+  const candles = closedCandles(data);
+  if (candles.length < lookback + 1) return 1;
+  const current = number(candles[candles.length - 1][2]) - number(candles[candles.length - 1][3]);
+  const baseline = candles.slice(-(lookback + 1), -1).map(k => number(k[2]) - number(k[3])).reduce((sum, value) => sum + value, 0) / lookback;
+  return baseline > 0 ? current / baseline : 1;
+}
+function largeTradeMetrics(trades: AggTrade[]) {
+  const values = trades.map(t => ({ notional: number(t.p) * number(t.q), buy: !t.m })).filter(t => t.notional > 0);
+  const medianNotional = median(values.map(t => t.notional));
+  const threshold = Math.max(medianNotional * 5, 2000);
+  const large = values.filter(t => t.notional >= threshold);
+  const largeTotal = large.reduce((sum, t) => sum + t.notional, 0);
+  const largeBuy = large.filter(t => t.buy).reduce((sum, t) => sum + t.notional, 0);
+  return { largeTradeCount: large.length, largeTradeVolumeRatio: values.reduce((sum, t) => sum + t.notional, 0) > 0 ? largeTotal / values.reduce((sum, t) => sum + t.notional, 0) : 0, largeBuyShare: largeTotal > 0 ? largeBuy / largeTotal : 0 };
+}
 async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
   const empty = new Map<string, SocialSignal>();
   try {
@@ -158,16 +176,20 @@ export async function GET() {
     let processedCount = 0;
     const raw = await pool(universe, 24, async ticker => {
       const symbol = ticker.symbol;
-      const [m1, m5, m15, h1] = await Promise.all([
+      const [m1, m5, m15, h1, h4, trades] = await Promise.all([
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`),
         getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`),
-        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=6`),
+        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`),
+        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`),
+        getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`).catch(() => []),
       ]);
-      if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 5) return null;
+      if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
       processedCount++;
       const v1 = volumeRatio(m1, 60), v5 = volumeRatio(m5, 36), v15 = volumeRatio(m15, 18);
       const sustainedVolumeRatio = recentVolumeAcceleration(m5);
+      const tradeMetrics = largeTradeMetrics(trades);
+      const compression1h = rangeCompression(h1), compression4h = rangeCompression(h4);
       const change1m = returnPct(m1, 1), change5m = returnPct(m5, 1);
       const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1), change3h = returnPct(h1, 3);
       const takerBuyRatio = aggregateBuyRatio(m5), price = number(ticker.lastPrice);
@@ -181,12 +203,15 @@ export async function GET() {
       const social = socialMap.get(symbol.replace(/USDT$/, "").toUpperCase()) ?? { profiles: 0, boosts: 0, takeovers: 0, links: 0, score: 0 };
       const sustainedRise = change3h >= 1.2 && change1h > 0.25 && sustainedVolumeRatio >= 1.15;
       const smoothTrend = change3h >= 0.8 && change1h > 0.15 && takerBuyRatio >= 0.5;
+      const steadyRise = change3h >= 0.5 && change1h > 0.1 && change15m > 0.05;
+      const largeBuyActivity = tradeMetrics.largeTradeCount >= 2 && tradeMetrics.largeTradeVolumeRatio >= 0.12 && tradeMetrics.largeBuyShare >= 0.62;
+      const compressionSetup = compression1h <= 0.5 && compression4h <= 0.5;
       const earlyAcceleration = change1h >= 0.7 && change15m > 0.1 && (v5 >= 1.15 || takerBuyRatio >= 0.53);
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
-        sustainedRise || smoothTrend || earlyAcceleration || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
+        sustainedRise || smoothTrend || steadyRise || earlyAcceleration || largeBuyActivity || compressionSetup || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
       if (!anomaly && symbol !== "EDENUSDT") return null;
-      return { ticker, symbol, price, funding, v1, v5, v15, sustainedVolumeRatio, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly };
+      return { ticker, symbol, price, funding, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly };
     });
     const preliminary = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     const withOi = await pool(preliminary, 18, async item => {
@@ -209,9 +234,11 @@ export async function GET() {
       if (item.v5 >= 1.4) signals.push(`Объём 5m: ${round(item.v5, 1)}× от медианы трёх часов`);
       if (item.v15 >= 1.35) signals.push(`Объём 15m: ${round(item.v15, 1)}× от медианы 4.5 часов`);
       if (item.sustainedVolumeRatio >= 1.2) signals.push(`Устойчивое ускорение объёма: ${round(item.sustainedVolumeRatio, 2)}× за последние 15 минут`);
+      if (item.largeTradeCount >= 2 && item.largeTradeVolumeRatio >= 0.12) signals.push(`Крупные сделки: ${item.largeTradeCount}, доля объёма выборки ${round(item.largeTradeVolumeRatio * 100, 1)}%, покупки крупных сделок ${round(item.largeBuyShare * 100, 1)}%`);
+      if (item.compression1h <= 0.5 && item.compression4h <= 0.5) signals.push("Сжатие диапазона одновременно на 1H и 4H — возможная подготовка к расширению");
       if (item.oiChange1h !== null && item.oiChange1h >= 0.5) signals.push(`Open Interest Binance Futures: +${round(item.oiChange1h)}% за час`);
       if (item.takerBuyRatio >= 0.53) signals.push(`Преобладают агрессивные покупки: ${round(item.takerBuyRatio * 100, 1)}%`);
-      if (item.change3h >= 0.8 && item.change1h > 0.15 && item.takerBuyRatio >= 0.5) signals.push(`Устойчивый восходящий разгон: +${round(item.change3h)}% за 3ч, +${round(item.change1h)}% за 1ч`);
+      if (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05) signals.push(`Устойчивый восходящий разгон: +${round(item.change3h)}% за 3ч, +${round(item.change1h)}% за 1ч`);
       if (item.social.profiles || item.social.boosts || item.social.takeovers) signals.push(`Социальный след DEX: профили ${item.social.profiles}, бусты ${item.social.boosts}, community takeover ${item.social.takeovers}`);
       if (item.nearResistance) signals.push("Цена поджимается к верхней границе диапазона");
       if (item.breakout) signals.push("Цена выше локального максимума 5m");
@@ -223,18 +250,22 @@ export async function GET() {
       const momentumScore = Math.min(12, Math.max(0, item.change1m * 5 + item.change5m * 1.5 + item.change15m));
       const structureScore = (item.nearResistance ? 4 : 0) + (item.nearSupport ? 2 : 0) + (item.breakout ? 2 : 0);
       const socialScore = item.social.score;
+      const largeTradeScore = item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 ? Math.min(12, item.largeTradeCount * 1.5 + item.largeTradeVolumeRatio * 20) : 0;
+      const compressionScore = item.compression1h <= 0.5 && item.compression4h <= 0.5 ? 7 : 0;
+      const trendScore = Math.min(8, Math.max(0, item.change3h * 1.1 + item.change1h * 1.5));
       const timeframeScore = (item.change1h > 0 ? 1 : 0) + (item.change15m > 0 ? 1 : 0) + (item.change5m > 0 ? 1 : 0) + (item.change1m > 0 ? 1 : 0);
-      const score = Math.max(0, Math.min(100, Math.round(volumeScore + sustainedScore + oiScore + buyerScore + momentumScore + structureScore + socialScore + timeframeScore - (bearish ? 18 : 0))));
+      const score = Math.max(0, Math.min(100, Math.round(volumeScore + sustainedScore + oiScore + buyerScore + momentumScore + structureScore + socialScore + largeTradeScore + compressionScore + trendScore + timeframeScore - (bearish ? 18 : 0))));
       const extended = item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
       const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
-      const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || (item.change3h >= 0.8 && item.change1h > 0.15 && item.takerBuyRatio >= 0.5)) && ((item.oiChange1h ?? 0) >= 0.4 || (item.change3h >= 0.8 && item.change1h > 0.15 && item.takerBuyRatio >= 0.5));
+      const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && ((item.oiChange1h ?? 0) >= 0.4 || (item.change3h >= 0.8 && item.change1h > 0.15 && item.takerBuyRatio >= 0.5));
       const stage: Candidate["stage"] = bearish ? "bearish" : extended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
-      const structure = item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : "Ранняя аномалия";
+      const structure = item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : item.compression1h <= 0.5 && item.compression4h <= 0.5 ? "Сжатие перед возможным движением" : "Ранняя аномалия";
       const stop = Math.min(item.price * 0.99, item.support > 0 && item.support < item.price ? item.support * 0.997 : item.price * 0.99);
       return {
         symbol: item.symbol, price: item.price, change24h: number(item.ticker.priceChangePercent), change3h: round(item.change3h),
         quoteVolume24h: number(item.ticker.quoteVolume), volumeRatio1m: round(item.v1, 2), volumeRatio5m: round(item.v5, 2),
         volumeRatio15m: round(item.v15, 2), sustainedVolumeRatio: round(item.sustainedVolumeRatio, 2),
+        largeTradeCount: item.largeTradeCount, largeTradeVolumeRatio: round(item.largeTradeVolumeRatio, 3), largeBuyShare: round(item.largeBuyShare, 3), compression1h: round(item.compression1h, 2), compression4h: round(item.compression4h, 2),
         oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h), funding: item.funding,
         takerBuyRatio: round(item.takerBuyRatio, 4), support: item.support, resistance: item.resistance,
         change1m: round(item.change1m), change5m: round(item.change5m), change15m: round(item.change15m), change1h: round(item.change1h),
@@ -255,12 +286,12 @@ export async function GET() {
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
       unavailableCount: Math.max(0, universe.length - processedCount), candidates: candidates.slice(0, 80),
       socialFeedCount: socialMap.size,
-      diagnostics: { edenInExchangeInfo: allowed.has("EDENUSDT"), edenInTicker24h: tickers.some(t => t.symbol === "EDENUSDT"), edenInUniverse: universe.some(t => t.symbol === "EDENUSDT"), eden: edenDebug ? { anomaly: edenDebug.anomaly, price: edenDebug.price, change24h: number(edenDebug.ticker.priceChangePercent), change3h: round(edenDebug.change3h), change1h: round(edenDebug.change1h), change15m: round(edenDebug.change15m), volume1m: round(edenDebug.v1, 2), volume5m: round(edenDebug.v5, 2), volume15m: round(edenDebug.v15, 2), sustainedVolumeRatio: round(edenDebug.sustainedVolumeRatio, 2), takerBuyRatio: round(edenDebug.takerBuyRatio, 4), oiChange1h: edenDebug.oiChange1h === null ? null : round(edenDebug.oiChange1h), socialScore: edenDebug.social.score } : null },
+      diagnostics: { edenInExchangeInfo: allowed.has("EDENUSDT"), edenInTicker24h: tickers.some(t => t.symbol === "EDENUSDT"), edenInUniverse: universe.some(t => t.symbol === "EDENUSDT"), eden: edenDebug ? { anomaly: edenDebug.anomaly, price: edenDebug.price, change24h: number(edenDebug.ticker.priceChangePercent), change3h: round(edenDebug.change3h), change1h: round(edenDebug.change1h), change15m: round(edenDebug.change15m), volume1m: round(edenDebug.v1, 2), volume5m: round(edenDebug.v5, 2), volume15m: round(edenDebug.v15, 2), sustainedVolumeRatio: round(edenDebug.sustainedVolumeRatio, 2), takerBuyRatio: round(edenDebug.takerBuyRatio, 4), oiChange1h: edenDebug.oiChange1h === null ? null : round(edenDebug.oiChange1h), socialScore: edenDebug.social.score, largeTradeCount: edenDebug.largeTradeCount, largeTradeVolumeRatio: round(edenDebug.largeTradeVolumeRatio, 3), largeBuyShare: round(edenDebug.largeBuyShare, 3), compression1h: round(edenDebug.compression1h, 2), compression4h: round(edenDebug.compression4h, 2) } : null },
       limitations: [
         "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
-        "Для подсчёта реальных упоминаний, авторов и скорости обсуждений нужны доступы к API социальных платформ; Reddit Data API требует OAuth, X API имеет ограничения доступа.",
+        "Крупные сделки оцениваются по последним 100 aggTrades относительно медианного размера сделок внутри этой выборки; это быстрый прокси, не полноценное сравнение с 7-дневной историей. Для реального подсчёта упоминаний и авторов нужны доступы к API соцплатформ.",
         "Сканируется расширенный динамический список: лидеры оборота, положительной динамики и недавно добавленные фьючерсные контракты. Это шире прежних 120 монет, но не абсолютно все контракты.",
-        "Сравнение объёма использует медиану предыдущих свечей той же монеты. Дополнительно измеряется устойчивое ускорение последних 15 минут и изменение цены за 3 часа — это помогает увидеть плавный разгон.",
+        "Сравнение объёма использует медиану предыдущих свечей той же монеты. Дополнительно измеряются устойчивый разгон, диапазонная компрессия 1H/4H и доля крупных сделок в последней выборке aggTrades.",
         "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель остаётся недоступным.",
         "Сканер автоматически повторяет поиск раз в 3 минуты только пока страница открыта. Между закрытием страницы и следующим открытием фоновое наблюдение не ведётся.",
         "Стоп и цель +1% — ценовые ориентиры, не расчёт размера позиции, комиссий или риска капитала. Сканер не является торговым сигналом."
