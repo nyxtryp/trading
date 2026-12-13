@@ -188,15 +188,15 @@ export async function GET() {
     }).slice(0, 320);
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
     let processedCount = 0;
-    const raw = await pool(universe, 12, async ticker => {
+    const raw = await pool(universe, 8, async ticker => {
       const symbol = ticker.symbol;
       const [m1, m5, m15, h1, h4, oi] = await Promise.all([
-        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`),
-        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`),
-        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`),
-        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`),
-        getJson<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`),
-        getJson<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`).catch(() => []),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`, 12000, 2),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`, 12000, 2),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`, 12000, 2),
+        getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
       processedCount++;
