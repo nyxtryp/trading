@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { GET as scanCoins } from "@/app/api/coins/route";
 import { saveBaselineSamples, type BaselineSample } from "@/lib/coins/baseline";
 
 export const runtime = "nodejs";
@@ -11,13 +12,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
   try {
-    const baseUrl = process.env.VERCEL_PROJECT_PRODUCTION_URL
-      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-      : "https://trading-nyxtryp1.vercel.app";
-    const response = await fetch(`${baseUrl}/api/coins`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(58000),
-    });
+    // Call the market scanner directly inside this function. This avoids an
+    // extra HTTP hop through the project's SSO-protected deployment URL.
+    const response = await scanCoins();
     if (!response.ok) throw new Error(`Market scan failed: HTTP ${response.status}`);
     const data = await response.json() as { checkedAt: string; baselineSamples?: BaselineSample[] };
     if (!data.baselineSamples?.length) throw new Error("Market scan returned no baseline samples");
