@@ -29,6 +29,13 @@ const fundingPct = (n: number | null) => n === null ? "Нет данных" : `$
 const compact = (n: number) => n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${(n / 1e3).toFixed(0)}K`;
 const ageLabel = (from: string) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 60000)); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
 const stageLabel = (stage: Candidate["stage"]) => ({ early: "Ранняя аномалия", "pre-pump": "Подготовка", impulse: "Начало импульса", extended: "Уже разогнана", bearish: "Продавцы активны" })[stage];
+const isCurrentCandidate = (x: unknown): x is SavedCandidate => {
+  if (!x || typeof x !== "object") return false;
+  const c = x as Partial<SavedCandidate>;
+  return typeof c.symbol === "string" && typeof c.firstSeen === "string" && typeof c.lastSeen === "string" &&
+    typeof c.volumeRatio1m === "number" && typeof c.volumeRatio5m === "number" &&
+    typeof c.volumeRatio15m === "number" && typeof c.timeframeStatus === "object" && !!c.timeframeStatus;
+};
 
 export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -45,7 +52,7 @@ export default function CoinSearchPage() {
       if (saved) setHistory(JSON.parse(saved));
       const stored = localStorage.getItem(DETECTIONS_KEY);
       if (stored) {
-        const valid = (JSON.parse(stored) as SavedCandidate[]).filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
+        const valid = (JSON.parse(stored) as unknown[]).filter(isCurrentCandidate).filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
         setDetections(valid);
         if (valid.length) setResult({ checkedAt: valid[0].lastSeen, source: "Binance USDⓈ-M Futures public market data", universeSize: 0, scannedCount: 0, candidates: valid, limitations: [] });
         localStorage.setItem(DETECTIONS_KEY, JSON.stringify(valid));
@@ -86,24 +93,16 @@ export default function CoinSearchPage() {
         localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
         return next;
       });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Ошибка соединения");
-    } finally { setLoading(false); }
+    } catch (e) { setError(e instanceof Error ? e.message : "Ошибка соединения"); }
+    finally { setLoading(false); }
   }
 
   return <main className="shell">
-    <header className="top">
-      <div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее обнаружение пампов · Binance Futures · LONG only</div></div>
-      <div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div>
-    </header>
+    <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее обнаружение пампов · Binance Futures · LONG only</div></div><div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div></header>
     <section className="panel coin-intro">
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div><h1>Охота за ранними пампами</h1>
       <p>Ищем не лидеров роста, а монеты, у которых активность только начинает отклоняться от их собственной нормы. Одной сильной аномалии достаточно, чтобы добавить монету в наблюдение.</p>
-      <div className="scanner-summary">
-        <div><b>1m / 5m / 15m</b><span>объём относительно собственной нормы</span></div>
-        <div><b>OI + покупки</b><span>приток позиций и активность taker</span></div>
-        <div><b>1H / 15M / 5M / 1M</b><span>контекст и стадия движения</span></div>
-      </div>
+      <div className="scanner-summary"><div><b>1m / 5m / 15m</b><span>объём относительно собственной нормы</span></div><div><b>OI + покупки</b><span>приток позиций и активность taker</span></div><div><b>1H / 15M / 5M / 1M</b><span>контекст и стадия движения</span></div></div>
       <button className="primary scan-button" onClick={scan} disabled={loading}>{loading ? <><span className="spinner" /> Проверяю рынок…</> : <><span>⌕</span> Найти ранние аномалии</>}</button>
       <div className="scan-foot">{lastRun ? `Последняя проверка: ${new Date(lastRun).toLocaleString("ru-RU")}` : "Один клик — автоматическая проверка ликвидных USDT-перпетуалов, без ручных запросов."}</div>
       {error && <div className="scan-error">{error}</div>}
@@ -116,25 +115,15 @@ export default function CoinSearchPage() {
           const saved = coin as SavedCandidate;
           const expanded = expandedSymbol === coin.symbol;
           return <article className="panel coin-card" key={coin.symbol}>
-            <div className="coin-card-top">
-              <div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div>
-              <div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-ready={coin.stage !== "extended" && coin.stage !== "bearish"} data-stage={coin.stage}>{stageLabel(coin.stage)}</div></div>
-            </div>
-            <div className="coin-quick-stats">
-              <div><span>Объём 1m</span><b>{coin.volumeRatio1m.toFixed(1)}×</b></div><div><span>Объём 5m</span><b>{coin.volumeRatio5m.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div>
-            </div>
+            <div className="coin-card-top"><div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div><div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-ready={coin.stage !== "extended" && coin.stage !== "bearish"} data-stage={coin.stage}>{stageLabel(coin.stage)}</div></div></div>
+            <div className="coin-quick-stats"><div><span>Объём 1m</span><b>{coin.volumeRatio1m.toFixed(1)}×</b></div><div><span>Объём 5m</span><b>{coin.volumeRatio5m.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div></div>
             <div className="coin-age-line">Обнаружена: {"firstSeen" in coin ? ageLabel(saved.firstSeen) + " назад" : "сейчас"} · Последний раз: {"lastSeen" in coin ? ageLabel(saved.lastSeen) + " назад" : "сейчас"} · 15m: {pct(coin.change15m)}</div>
-            <div className="coin-details">
-              <button type="button" className="coin-details-toggle" aria-expanded={expanded} onClick={() => setExpandedSymbol(expanded ? null : coin.symbol)}><span>Сигналы, таймфреймы и уровни</span><span className="coin-toggle-icon">{expanded ? "−" : "+"}</span></button>
+            <div className="coin-details"><button type="button" className="coin-details-toggle" aria-expanded={expanded} onClick={() => setExpandedSymbol(expanded ? null : coin.symbol)}><span>Сигналы, таймфреймы и уровни</span><span className="coin-toggle-icon">{expanded ? "−" : "+"}</span></button>
               {expanded && <div className="coin-details-content">
                 <div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
-                <div className="coin-stats">
-                  <div><span>Объём 1m / норма</span><b>{coin.volumeRatio1m.toFixed(2)}×</b></div><div><span>Объём 5m / норма</span><b>{coin.volumeRatio5m.toFixed(2)}×</b></div><div><span>Объём 15m / норма</span><b>{coin.volumeRatio15m.toFixed(2)}×</b></div><div><span>Open Interest / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Funding</span><b>{fundingPct(coin.funding)}</b></div><div><span>Оборот 24ч</span><b>{compact(coin.quoteVolume24h)}</b></div><div><span>Изменение 1m</span><b>{pct(coin.change1m)}</b></div><div><span>Изменение 5m</span><b>{pct(coin.change5m)}</b></div><div><span>Изменение 1h</span><b>{pct(coin.change1h)}</b></div>
-                </div>
+                <div className="coin-stats"><div><span>Объём 1m / норма</span><b>{coin.volumeRatio1m.toFixed(2)}×</b></div><div><span>Объём 5m / норма</span><b>{coin.volumeRatio5m.toFixed(2)}×</b></div><div><span>Объём 15m / норма</span><b>{coin.volumeRatio15m.toFixed(2)}×</b></div><div><span>Open Interest / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Funding</span><b>{fundingPct(coin.funding)}</b></div><div><span>Оборот 24ч</span><b>{compact(coin.quoteVolume24h)}</b></div><div><span>Изменение 1m</span><b>{pct(coin.change1m)}</b></div><div><span>Изменение 5m</span><b>{pct(coin.change5m)}</b></div><div><span>Изменение 1h</span><b>{pct(coin.change1h)}</b></div></div>
                 <div className="coin-levels"><div><span>Поддержка 5m</span><b>${money(coin.support)}</b></div><div><span>Сопротивление 5m</span><b>${money(coin.resistance)}</b></div><div><span>Структура</span><b>{coin.structure}</b></div></div>
-                <div className="coin-trade-plan">
-                  <div className="trade-plan-title">Состояние таймфреймов</div>
-                  <div className="coin-levels trade-levels">{(["1h", "15m", "5m", "1m"] as const).map(tf => <div key={tf}><span>{tf.toUpperCase()}</span><b>{coin.timeframeStatus[tf]}</b></div>)}</div>
+                <div className="coin-trade-plan"><div className="trade-plan-title">Состояние таймфреймов</div><div className="coin-levels trade-levels">{(["1h", "15m", "5m", "1m"] as const).map(tf => <div key={tf}><span>{tf.toUpperCase()}</span><b>{coin.timeframeStatus[tf]}</b></div>)}</div>
                   {coin.stage === "bearish" ? <p className="negative">Объёмная аномалия сопровождается продажами. Не рассматривать для LONG, пока покупатели не вернут контроль.</p> : coin.stage === "extended" ? <p className="negative">Движение уже сильно растянуто. Не догонять; ждать нового накопления и ретеста.</p> : <p>Стадия: {stageLabel(coin.stage)}. Это наблюдение за аномалией, а не команда на вход. Перед сделкой отдельно проверять точку входа, поддержку и риск.</p>}
                 </div>
               </div>}
