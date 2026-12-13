@@ -251,7 +251,7 @@ export async function getBaselineSummary() {
   }>(result);
   return summary ? {
     ...summary,
-    oldestSampleAt: summary.oldestSampleAt === null ? null : new Date(summary.oldestSampleAt).toISOString(),
-    newestSampleAt: summary.newestSampleAt === null ? null : new Date(summary.newestSampleAt).toISOString(),
+    oldestSampleAt: summary.oldestSampleAt == null ? null : new Date(Number(summary.oldestSampleAt)).toISOString(),
+    newestSampleAt: summary.newestSampleAt == null ? null : new Date(Number(summary.newestSampleAt)).toISOString(),
   } : { symbols: 0, samples: 0, readySymbols: 0, minSamplesPerSymbol: 0, maxSamplesPerSymbol: 0, oldestSampleAt: null, newestSampleAt: null };
 }
