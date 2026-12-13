@@ -224,7 +224,7 @@ export async function GET() {
     const tradeSymbols = [...new Set([...topTradeCandidates.map(x => x.symbol), ...broadTradeSample])].slice(0, 30);
     const tradeRows = await pool(tradeSymbols, 6, async symbol => {
       const trades = await getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`).catch(() => []);
-      return { symbol, ...largeTradeMetrics(trades) };
+      return { symbol, sampled: trades.length > 0, ...largeTradeMetrics(trades) };
     });
     const tradeMap = new Map(tradeRows.filter((x): x is NonNullable<typeof x> => Boolean(x)).map(x => [x.symbol, x]));
     const withOi = marketRows.map(item => {
@@ -254,6 +254,7 @@ export async function GET() {
       if (item.compression1h <= 0.5 && item.compression4h <= 0.5) signals.push("Сжатие диапазона одновременно на 1H и 4H — возможная подготовка к расширению");
       if (item.oiChange1h !== null && item.oiChange1h >= 0.5) signals.push(`Open Interest Binance Futures: +${round(item.oiChange1h)}% за час${item.change1h > 0 && item.change15m > 0 ? " вместе с ростом цены" : " — пока без подтверждения ростом цены"}`);
       if (item.takerBuyRatio >= 0.53) signals.push(`Преобладают агрессивные покупки: ${round(item.takerBuyRatio * 100, 1)}%`);
+      if (item.funding !== null && item.funding >= 0.0003) signals.push(`Funding повышен: ${round(item.funding * 100, 4)}% — это снижает привлекательность нового LONG-входа`);
       if (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05) signals.push(`Устойчивый восходящий разгон: +${round(item.change3h)}% за 3ч, +${round(item.change1h)}% за 1ч`);
       if (item.social.profiles || item.social.boosts || item.social.takeovers) signals.push(`Социальный след DEX: профили ${item.social.profiles}, бусты ${item.social.boosts}, community takeover ${item.social.takeovers}`);
       if (item.nearResistance) signals.push("Цена поджимается к верхней границе диапазона");
@@ -285,7 +286,7 @@ export async function GET() {
         symbol: item.symbol, price: item.price, change24h: number(item.ticker.priceChangePercent), change3h: round(item.change3h),
         quoteVolume24h: number(item.ticker.quoteVolume), volumeRatio1m: round(item.v1, 2), volumeRatio5m: round(item.v5, 2),
         volumeRatio15m: round(item.v15, 2), sustainedVolumeRatio: round(item.sustainedVolumeRatio, 2),
-        largeTradeCount: item.largeTradeCount, largeTradeVolumeRatio: round(item.largeTradeVolumeRatio, 3), largeBuyShare: round(item.largeBuyShare, 3), largeTradeSampled: tradeMap.has(item.symbol), compression1h: round(item.compression1h, 2), compression4h: round(item.compression4h, 2),
+        largeTradeCount: item.largeTradeCount, largeTradeVolumeRatio: round(item.largeTradeVolumeRatio, 3), largeBuyShare: round(item.largeBuyShare, 3), largeTradeSampled: Boolean(trades?.sampled), compression1h: round(item.compression1h, 2), compression4h: round(item.compression4h, 2),
         oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h), funding: item.funding,
         takerBuyRatio: round(item.takerBuyRatio, 4), support: item.support, resistance: item.resistance,
         change1m: round(item.change1m), change5m: round(item.change5m), change15m: round(item.change15m), change1h: round(item.change1h),
