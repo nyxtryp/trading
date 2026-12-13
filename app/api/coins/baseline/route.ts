@@ -5,7 +5,16 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 15;
 
-export async function GET() {\n  try {\n    const summary = await getBaselineSummary();\n    return NextResponse.json(summary, { headers: { "Cache-Control": "no-store, max-age=0" } });\n  } catch (error) {\n    return NextResponse.json({ error: error instanceof Error ? error.message : "Baseline status failed" }, { status: 500 });\n  }\n}\n\nexport async function POST(request: Request) {
+export async function GET() {
+  try {
+    const summary = await getBaselineSummary();
+    return NextResponse.json(summary, { headers: { "Cache-Control": "no-store, max-age=0" } });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Baseline status failed" }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
   try {
     const body = await request.json() as { checkedAt?: string; samples?: BaselineSample[] };
     if (!body.checkedAt || !Array.isArray(body.samples) || body.samples.length > 350) {
