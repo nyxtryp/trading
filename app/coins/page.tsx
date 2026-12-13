@@ -99,7 +99,7 @@ export default function CoinSearchPage() {
         <b>Сильных аномалий пока не найдено</b><p>Это не ошибка. Попробуй повторить сканирование позже — сканер не будет придумывать сигналы, если рынок их не показывает.</p>
       </section> : <div className="coin-results">
         {result.candidates.map((coin, index) => {
-          const actionable = coin.change5m > 0.15 && coin.takerBuyRatio >= 0.52 && (coin.volumeRatio >= 1.8 || (coin.oiChange1h ?? 0) >= 0.6);
+          const actionable = coin.change5m > 0.15 && coin.change5m <= 1 && coin.takerBuyRatio >= 0.55 && (coin.volumeRatio >= 1.8 || (coin.oiChange1h ?? 0) >= 1.5);
           return <article className="panel coin-card" key={coin.symbol}>
             <div className="coin-card-top">
               <div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div>
