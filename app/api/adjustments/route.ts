@@ -3,11 +3,9 @@ import { randomUUID } from "node:crypto";
 import { appendAdjustment, readAppData } from "@/lib/db";
 import { dayNumber, moscowDateKey, plannedClose } from "@/lib/plan";
 
-import { isAuthenticated } from "@/lib/auth";
 const cents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
 export async function POST(request: Request) {
-  if (!isAuthenticated(request)) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   try {
     const data = await readAppData();
     if (!data.settings) return NextResponse.json({ error: "Сначала запусти план." }, { status: 409 });
