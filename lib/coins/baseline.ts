@@ -1,5 +1,4 @@
 import { Redis } from "@upstash/redis";
-import { gunzipSync, gzipSync } from "node:zlib";
 
 export type BaselineSample = {
   symbol: string;
@@ -19,7 +18,6 @@ export type BaselineStats = {
   relativeVolume15m: number | null;
   signals: string[];
 };
-type History = Record<string, number[][]>;
 
 const KEY = "coins:baseline:v1";
 const WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -27,50 +25,151 @@ const INTERVAL_MS = 15 * 60 * 1000;
 const TTL_SECONDS = 8 * 24 * 60 * 60;
 const redis = Redis.fromEnv();
 
-function decodeHistory(value: string | null): History {
-  if (!value) return {};
-  try {
-    return JSON.parse(gunzipSync(Buffer.from(value, "base64")).toString("utf8")) as History;
-  } catch {
-    return {};
+const SAVE_SCRIPT = `
+local key = KEYS[1]
+local cutoff = tonumber(ARGV[1])
+local bucket = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+local count = tonumber(ARGV[4])
+local pos = 5
+for i = 1, count do
+  local symbol = ARGV[pos]
+  local row = {
+    bucket,
+    tonumber(ARGV[pos + 1]),
+    tonumber(ARGV[pos + 2]),
+    tonumber(ARGV[pos + 3]),
+    tonumber(ARGV[pos + 4]),
+    tonumber(ARGV[pos + 5]),
+    tonumber(ARGV[pos + 6]),
+    tonumber(ARGV[pos + 7])
   }
-}
-function encodeHistory(value: History): string {
-  return gzipSync(Buffer.from(JSON.stringify(value))).toString("base64");
-}
-function median(values: number[]): number {
-  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
-  if (!sorted.length) return 0;
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-}
+  local raw = redis.call("HGET", key, symbol)
+  local rows = raw and cjson.decode(raw) or {}
+  local kept = {}
+  for _, old in ipairs(rows) do
+    if tonumber(old[1]) >= cutoff then table.insert(kept, old) end
+  end
+  if #kept == 0 or tonumber(kept[#kept][1]) ~= bucket then
+    table.insert(kept, row)
+  end
+  redis.call("HSET", key, symbol, cjson.encode(kept))
+  pos = pos + 8
+end
+redis.call("EXPIRE", key, ttl)
+return count
+`;
+
+const STATS_SCRIPT = `
+local key = KEYS[1]
+local cutoff = tonumber(ARGV[1])
+local bucket = tonumber(ARGV[2])
+local count = tonumber(ARGV[3])
+local pos = 4
+local result = {}
+local function median(values)
+  table.sort(values)
+  local n = #values
+  if n == 0 then return 0 end
+  if n % 2 == 1 then return values[(n + 1) / 2] end
+  return (values[n / 2] + values[n / 2 + 1]) / 2
+end
+for i = 1, count do
+  local symbol = ARGV[pos]
+  local current = {
+    tonumber(ARGV[pos + 1]),
+    tonumber(ARGV[pos + 2]),
+    tonumber(ARGV[pos + 3]),
+    tonumber(ARGV[pos + 4]),
+    tonumber(ARGV[pos + 5]),
+    tonumber(ARGV[pos + 6]),
+    tonumber(ARGV[pos + 7])
+  }
+  local raw = redis.call("HGET", key, symbol)
+  local rows = raw and cjson.decode(raw) or {}
+  local columns = {{}, {}, {}, {}, {}, {}}
+  for _, row in ipairs(rows) do
+    if tonumber(row[1]) >= cutoff and tonumber(row[1]) < bucket then
+      for col = 1, 4 do table.insert(columns[col], tonumber(row[col + 1])) end
+      if tonumber(row[6]) >= 0 then table.insert(columns[5], tonumber(row[6])) end
+      table.insert(columns[6], tonumber(row[7]))
+    end
+  end
+  local n = #columns[1]
+  local m1 = median(columns[1])
+  local m5 = median(columns[2])
+  local m15 = median(columns[3])
+  local sustained = median(columns[4])
+  local oi = median(columns[5])
+  local buy = median(columns[6])
+  local r1 = m1 > 0 and current[1] / m1 or cjson.null
+  local r5 = m5 > 0 and current[2] / m5 or cjson.null
+  local r15 = m15 > 0 and current[3] / m15 or cjson.null
+  local score = 0
+  local signals = {}
+  if n >= 24 then
+    if m1 > 0 and current[1] / m1 >= 2.2 and current[1] >= 1.5 then
+      score = score + 4
+      table.insert(signals, string.format("Объём 1m в %.1f× выше собственной нормы за %d замеров", current[1] / m1, n))
+    end
+    if m5 > 0 and current[2] / m5 >= 2 and current[2] >= 1.4 then
+      score = score + 5
+      table.insert(signals, string.format("Объём 5m в %.1f× выше собственной нормы", current[2] / m5))
+    end
+    if m15 > 0 and current[3] / m15 >= 1.8 and current[3] >= 1.3 then
+      score = score + 4
+      table.insert(signals, string.format("Объём 15m в %.1f× выше собственной нормы", current[3] / m15))
+    end
+    if sustained > 0 and current[4] >= sustained * 1.8 and current[4] >= 1.2 then
+      score = score + 4
+      table.insert(signals, "Устойчивый разгон объёма необычен для этой монеты")
+    end
+    if current[5] >= math.max(0.8, oi + 0.5) and current[7] > 0 then
+      score = score + 3
+      table.insert(signals, "Приток OI сильнее собственной 7-дневной нормы при росте цены")
+    end
+    if current[6] >= math.max(0.56, buy + 0.04) then
+      score = score + 3
+      table.insert(signals, "Покупательская активность выше собственной нормы")
+    end
+  end
+  result[symbol] = {
+    count = n,
+    score = math.min(20, score),
+    relativeVolume1m = r1,
+    relativeVolume5m = r5,
+    relativeVolume15m = r15,
+    signals = signals
+  }
+  pos = pos + 8
+end
+return cjson.encode(result)
+`;
 
 export async function saveBaselineSamples(samples: BaselineSample[], checkedAt: string) {
   const now = Date.parse(checkedAt);
   if (!Number.isFinite(now) || !samples.length) throw new Error("No valid baseline samples to save");
   const bucket = Math.floor(now / INTERVAL_MS) * INTERVAL_MS;
   const cutoff = now - WINDOW_MS;
-  const history = decodeHistory(await redis.get<string>(KEY));
+  const args: (string | number)[] = [cutoff, bucket, TTL_SECONDS, 0];
   for (const sample of samples) {
     if (!/^[A-Z0-9]{2,30}USDT$/.test(sample.symbol)) continue;
-    const rows = (history[sample.symbol] ?? []).filter(row => row[0] >= cutoff);
-    if (!rows.length || rows[rows.length - 1][0] !== bucket) {
-      rows.push([
-        bucket,
-        Number(sample.volume1m.toFixed(3)),
-        Number(sample.volume5m.toFixed(3)),
-        Number(sample.volume15m.toFixed(3)),
-        Number(sample.sustainedVolume.toFixed(3)),
-        sample.oiChange1h === null ? -999 : Number(sample.oiChange1h.toFixed(3)),
-        Number(sample.takerBuyRatio.toFixed(4)),
-        Number(sample.change1h.toFixed(3)),
-      ]);
-    }
-    history[sample.symbol] = rows;
+    args.push(
+      sample.symbol,
+      Number(sample.volume1m.toFixed(3)),
+      Number(sample.volume5m.toFixed(3)),
+      Number(sample.volume15m.toFixed(3)),
+      Number(sample.sustainedVolume.toFixed(3)),
+      sample.oiChange1h === null ? -999 : Number(sample.oiChange1h.toFixed(3)),
+      Number(sample.takerBuyRatio.toFixed(4)),
+      Number(sample.change1h.toFixed(3)),
+    );
   }
-  const compact = encodeHistory(history);
-  await redis.set(KEY, compact, { ex: TTL_SECONDS });
-  return { symbols: Object.keys(history).length, samples: samples.length, compressedBytes: Buffer.byteLength(compact) };
+  const count = (args.length - 4) / 8;
+  args[3] = count;
+  if (!count) throw new Error("No valid symbols in baseline sample");
+  await redis.eval(SAVE_SCRIPT, [KEY], args);
+  return { symbols: count, bucket: new Date(bucket).toISOString() };
 }
 
 export async function calculateBaselineStats(samples: BaselineSample[], checkedAt: string): Promise<Record<string, BaselineStats>> {
@@ -78,27 +177,23 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
   if (!Number.isFinite(now)) throw new Error("Invalid checkedAt");
   const bucket = Math.floor(now / INTERVAL_MS) * INTERVAL_MS;
   const cutoff = now - WINDOW_MS;
-  const history = decodeHistory(await redis.get<string>(KEY));
-  const result: Record<string, BaselineStats> = {};
+  const args: (string | number)[] = [cutoff, bucket, 0];
   for (const sample of samples) {
-    const prior = (history[sample.symbol] ?? []).filter(row => row[0] >= cutoff && row[0] < bucket);
-    const count = prior.length;
-    const med = (index: number) => median(prior.map(row => Number(row[index])).filter(value => index !== 5 || value >= 0));
-    const m1 = med(1), m5 = med(2), m15 = med(3), sustained = med(4), oi = med(5), buy = med(6);
-    const r1 = m1 > 0 ? sample.volume1m / m1 : null;
-    const r5 = m5 > 0 ? sample.volume5m / m5 : null;
-    const r15 = m15 > 0 ? sample.volume15m / m15 : null;
-    const signals: string[] = [];
-    let score = 0;
-    if (count >= 24) {
-      if (r1 !== null && r1 >= 2.2 && sample.volume1m >= 1.5) { score += 4; signals.push(`Объём 1m в ${r1.toFixed(1)}× выше собственной нормы за ${count} замеров`); }
-      if (r5 !== null && r5 >= 2 && sample.volume5m >= 1.4) { score += 5; signals.push(`Объём 5m в ${r5.toFixed(1)}× выше собственной нормы`); }
-      if (r15 !== null && r15 >= 1.8 && sample.volume15m >= 1.3) { score += 4; signals.push(`Объём 15m в ${r15.toFixed(1)}× выше собственной нормы`); }
-      if (sustained > 0 && sample.sustainedVolume >= sustained * 1.8 && sample.sustainedVolume >= 1.2) { score += 4; signals.push("Устойчивый разгон объёма необычен для этой монеты"); }
-      if (sample.oiChange1h !== null && sample.oiChange1h >= Math.max(0.8, oi + 0.5) && sample.change1h > 0) { score += 3; signals.push("Приток OI сильнее собственной 7-дневной нормы при росте цены"); }
-      if (sample.takerBuyRatio >= Math.max(0.56, buy + 0.04)) { score += 3; signals.push("Покупательская активность выше собственной нормы"); }
-    }
-    result[sample.symbol] = { count, score: Math.min(20, score), relativeVolume1m: r1, relativeVolume5m: r5, relativeVolume15m: r15, signals };
+    if (!/^[A-Z0-9]{2,30}USDT$/.test(sample.symbol)) continue;
+    args.push(
+      sample.symbol,
+      Number(sample.volume1m.toFixed(3)),
+      Number(sample.volume5m.toFixed(3)),
+      Number(sample.volume15m.toFixed(3)),
+      Number(sample.sustainedVolume.toFixed(3)),
+      sample.oiChange1h === null ? -999 : Number(sample.oiChange1h.toFixed(3)),
+      Number(sample.takerBuyRatio.toFixed(4)),
+      Number(sample.change1h.toFixed(3)),
+    );
   }
-  return result;
+  const count = (args.length - 3) / 8;
+  args[2] = count;
+  if (!count) return {};
+  const raw = await redis.eval<string>(STATS_SCRIPT, [KEY], args);
+  return raw ? JSON.parse(raw) as Record<string, BaselineStats> : {};
 }
