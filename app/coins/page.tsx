@@ -1,17 +1,17 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
 type Candidate = {
-  symbol: string; price: number; change24h: number; quoteVolume24h: number;
-  volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number;
+  symbol: string; price: number; change24h: number; change3h: number; quoteVolume24h: number;
+  volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number; sustainedVolumeRatio: number;
   oiChange1h: number | null; funding: number | null; takerBuyRatio: number;
-  support: number; resistance: number; change1m: number; change5m: number;
-  change15m: number; change1h: number; score: number; signals: string[];
-  entry: number; stop: number; target: number; structure: string;
+  support: number; resistance: number; change1m: number; change5m: number; change15m: number; change1h: number;
+  score: number; signals: string[]; entry: number; stop: number; target: number; structure: string;
   stage: "early" | "pre-pump" | "impulse" | "extended" | "bearish";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
-  extension15m: number;
+  extension15m: number; social: SocialSignal;
 };
-type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; candidates: Candidate[]; limitations: string[]; error?: string };
+type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; candidates: Candidate[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
@@ -38,6 +38,9 @@ export default function CoinSearchPage() {
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
+  const detectionsRef = useRef<SavedCandidate[]>([]);
+  const scanBusy = useRef(false);
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem(HISTORY_KEY);
@@ -45,8 +48,9 @@ export default function CoinSearchPage() {
       const stored = localStorage.getItem(DETECTIONS_KEY);
       if (stored) {
         const valid = (JSON.parse(stored) as unknown[]).filter(isCurrentCandidate).filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
+        detectionsRef.current = valid;
         setDetections(valid);
-        if (valid.length) setResult({ checkedAt: valid[0].lastSeen, source: "Binance USDⓈ-M Futures public market data", universeSize: 0, scannedCount: 0, candidates: valid, limitations: [] });
+        if (valid.length) setResult({ checkedAt: valid[0].lastSeen, source: "Binance Futures + DexScreener", universeSize: 0, scannedCount: 0, candidates: valid, limitations: [] });
         localStorage.setItem(DETECTIONS_KEY, JSON.stringify(valid));
       }
     } catch { /* ignore invalid local history */ }
@@ -56,27 +60,30 @@ export default function CoinSearchPage() {
   }, [detections]);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      setDetections(current => {
-        const next = current.filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
-        localStorage.setItem(DETECTIONS_KEY, JSON.stringify(next));
-        return next;
-      });
+      const next = detectionsRef.current.filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
+      detectionsRef.current = next;
+      setDetections(next);
+      localStorage.setItem(DETECTIONS_KEY, JSON.stringify(next));
     }, 30000);
     return () => window.clearInterval(timer);
   }, []);
+
   async function scan() {
+    if (scanBusy.current) return;
+    scanBusy.current = true;
     setLoading(true); setError("");
     try {
       const response = await fetch("/api/coins", { cache: "no-store" });
       const data = await response.json() as ScanResult;
       if (!response.ok) throw new Error(data.error || "Не удалось выполнить поиск");
       setLastRun(data.checkedAt);
-      const previous = new Map(detections.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
+      const previous = new Map(detectionsRef.current.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
       for (const candidate of data.candidates) {
         const old = previous.get(candidate.symbol);
         previous.set(candidate.symbol, { ...candidate, firstSeen: old?.firstSeen ?? data.checkedAt, lastSeen: data.checkedAt });
       }
       const merged = [...previous.values()].sort((a, b) => ((a.stage === "extended" || a.stage === "bearish") ? 1 : 0) - ((b.stage === "extended" || b.stage === "bearish") ? 1 : 0) || b.score - a.score);
+      detectionsRef.current = merged;
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
       setResult({ ...data, currentCandidateCount: data.candidates.length, candidates: merged });
@@ -87,45 +94,53 @@ export default function CoinSearchPage() {
         return next;
       });
     } catch (e) { setError(e instanceof Error ? e.message : "Ошибка соединения"); }
-    finally { setLoading(false); }
+    finally { scanBusy.current = false; setLoading(false); }
   }
+
+  useEffect(() => {
+    const first = window.setTimeout(() => { void scan(); }, 1500);
+    const interval = window.setInterval(() => { void scan(); }, 180000);
+    return () => { window.clearTimeout(first); window.clearInterval(interval); };
+  }, []);
+
   return <main className="shell">
     <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее обнаружение пампов · Binance Futures · LONG only</div></div><div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div></header>
     <section className="panel coin-intro">
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div><h1>Охота за ранними пампами</h1>
-      <p>Ищем не лидеров роста, а монеты, у которых активность только начинает отклоняться от их собственной нормы. Одной сильной аномалии достаточно, чтобы добавить монету в наблюдение.</p>
-      <div className="scanner-summary"><div><b>1m / 5m / 15m</b><span>объём относительно собственной нормы</span></div><div><b>OI + покупки</b><span>приток позиций и активность taker</span></div><div><b>1H / 15M / 5M / 1M</b><span>контекст и стадия движения</span></div></div>
+      <p>Ловим не только резкие свечи, но и плавный разгон: рост объёма относительно собственной нормы, ускорение за 15 минут и движение за 1–3 часа. Поиск обновляется автоматически, пока страница открыта.</p>
+      <div className="scanner-summary"><div><b>320 рынков</b><span>оборот, динамика и новые контракты</span></div><div><b>1m / 5m / 15m</b><span>аномалии и устойчивый рост активности</span></div><div><b>DEX social</b><span>профили, бусты и community takeover</span></div></div>
       <button className="primary scan-button" onClick={scan} disabled={loading}>{loading ? <><span className="spinner" /> Проверяю рынок…</> : <><span>⌕</span> Найти ранние аномалии</>}</button>
-      <div className="scan-foot">{lastRun ? `Последняя проверка: ${new Date(lastRun).toLocaleString("ru-RU")}` : "Один клик — автоматическая проверка ликвидных USDT-перпетуалов, без ручных запросов."}</div>
+      <div className="scan-foot">{lastRun ? `Последняя проверка: ${new Date(lastRun).toLocaleString("ru-RU")} · автообновление каждые 3 минуты` : "Первый поиск запускается автоматически. Далее — каждые 3 минуты, пока страница открыта."}</div>
       {error && <div className="scan-error">{error}</div>}
     </section>
-    {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю объём 1m/5m/15m, Open Interest и направление 1H/15M/5M/1M.</span></section>}
+    {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю расширенный список рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
     {result && !loading && <>
-      <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. Новых сейчас: {result.currentCandidateCount ?? result.candidates.length}. В наблюдении: {result.candidates.length}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
-      {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Это нормально: сканер не подменяет отсутствие необычной активности случайными сигналами.</p></section> :
+      <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. Новых сейчас: {result.currentCandidateCount ?? result.candidates.length}. В наблюдении: {result.candidates.length}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
+      {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Автопоиск продолжится через три минуты. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
           const saved = coin as SavedCandidate;
           const expanded = expandedSymbol === coin.symbol;
+          const socialCount = coin.social ? coin.social.profiles + coin.social.boosts + coin.social.takeovers : 0;
           return <article className="panel coin-card" key={coin.symbol}>
             <div className="coin-card-top"><div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div><div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-ready={coin.stage !== "extended" && coin.stage !== "bearish"} data-stage={coin.stage}>{stageLabel(coin.stage)}</div></div></div>
-            <div className="coin-quick-stats"><div><span>Объём 1m</span><b>{coin.volumeRatio1m.toFixed(1)}×</b></div><div><span>Объём 5m</span><b>{coin.volumeRatio5m.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div></div>
-            <div className="coin-age-line">Обнаружена: {"firstSeen" in coin ? ageLabel(saved.firstSeen) + " назад" : "сейчас"} · Последний раз: {"lastSeen" in coin ? ageLabel(saved.lastSeen) + " назад" : "сейчас"} · 15m: {pct(coin.change15m)}</div>
+            <div className="coin-quick-stats"><div><span>Объём 1m</span><b>{coin.volumeRatio1m.toFixed(1)}×</b></div><div><span>Объём 5m</span><b>{coin.volumeRatio5m.toFixed(1)}×</b></div><div><span>Разгон 15m</span><b>{coin.sustainedVolumeRatio.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>DEX social</span><b>{socialCount ? `+${socialCount}` : "—"}</b></div></div>
+            <div className="coin-age-line">Обнаружена: {ageLabel(saved.firstSeen)} назад · Последний раз: {ageLabel(saved.lastSeen)} назад · 3ч: {pct(coin.change3h)}</div>
             <div className="coin-details"><button type="button" className="coin-details-toggle" aria-expanded={expanded} onClick={() => setExpandedSymbol(expanded ? null : coin.symbol)}><span>Сигналы, таймфреймы и уровни</span><span className="coin-toggle-icon">{expanded ? "−" : "+"}</span></button>
               {expanded && <div className="coin-details-content">
                 <div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
-                <div className="coin-stats"><div><span>Объём 1m / норма</span><b>{coin.volumeRatio1m.toFixed(2)}×</b></div><div><span>Объём 5m / норма</span><b>{coin.volumeRatio5m.toFixed(2)}×</b></div><div><span>Объём 15m / норма</span><b>{coin.volumeRatio15m.toFixed(2)}×</b></div><div><span>Open Interest / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Funding</span><b>{fundingPct(coin.funding)}</b></div><div><span>Оборот 24ч</span><b>{compact(coin.quoteVolume24h)}</b></div><div><span>Изменение 1m</span><b>{pct(coin.change1m)}</b></div><div><span>Изменение 5m</span><b>{pct(coin.change5m)}</b></div><div><span>Изменение 1h</span><b>{pct(coin.change1h)}</b></div></div>
+                <div className="coin-stats"><div><span>Объём 1m / медиана часа</span><b>{coin.volumeRatio1m.toFixed(2)}×</b></div><div><span>Объём 5m / медиана 3ч</span><b>{coin.volumeRatio5m.toFixed(2)}×</b></div><div><span>Объём 15m / медиана 4.5ч</span><b>{coin.volumeRatio15m.toFixed(2)}×</b></div><div><span>Устойчивое ускорение</span><b>{coin.sustainedVolumeRatio.toFixed(2)}×</b></div><div><span>Open Interest / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Funding</span><b>{fundingPct(coin.funding)}</b></div><div><span>Оборот 24ч</span><b>{compact(coin.quoteVolume24h)}</b></div><div><span>Изменение 1m</span><b>{pct(coin.change1m)}</b></div><div><span>Изменение 5m</span><b>{pct(coin.change5m)}</b></div><div><span>Изменение 1h</span><b>{pct(coin.change1h)}</b></div><div><span>Изменение 3h</span><b>{pct(coin.change3h)}</b></div><div><span>DEX social score</span><b>{coin.social?.score ?? 0}/12</b></div></div>
                 <div className="coin-levels"><div><span>Поддержка 5m</span><b>${money(coin.support)}</b></div><div><span>Сопротивление 5m</span><b>${money(coin.resistance)}</b></div><div><span>Структура</span><b>{coin.structure}</b></div></div>
                 <div className="coin-trade-plan"><div className="trade-plan-title">Состояние таймфреймов</div><div className="coin-levels trade-levels">{(["1h", "15m", "5m", "1m"] as const).map(tf => <div key={tf}><span>{tf.toUpperCase()}</span><b>{coin.timeframeStatus[tf]}</b></div>)}</div>
-                  {coin.stage === "bearish" ? <p className="negative">Объёмная аномалия сопровождается продажами. Не рассматривать для LONG, пока покупатели не вернут контроль.</p> : coin.stage === "extended" ? <p className="negative">Движение уже сильно растянуто. Не догонять; ждать нового накопления и ретеста.</p> : <p>Стадия: {stageLabel(coin.stage)}. Это наблюдение за аномалией, а не команда на вход. Перед сделкой отдельно проверять точку входа, поддержку и риск.</p>}
+                  {coin.stage === "bearish" ? <p className="negative">Аномалия сопровождается продажами. Не рассматривать для LONG, пока покупатели не вернут контроль.</p> : coin.stage === "extended" ? <p className="negative">Движение уже растянуто. Не догонять; ждать нового накопления и ретеста.</p> : <p>Стадия: {stageLabel(coin.stage)}. Это наблюдение за аномалией, а не команда на вход. Перед сделкой отдельно проверять точку входа, поддержку и риск.</p>}
                 </div>
               </div>}
             </div>
             <div className="coin-card-bottom"><span>Сила аномалии: {coin.score}/100</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
           </article>;
         })}</div>}
-      <section className="panel scan-notes"><div className="eyebrow">ИСТОЧНИКИ И ОГРАНИЧЕНИЯ</div>{result.limitations.map((item, i) => <p key={i}>• {item}</p>)}<small>Источник: {result.source}. Проверка: {new Date(result.checkedAt).toLocaleString("ru-RU")}.</small></section>
+      <section className="panel scan-notes"><div className="eyebrow">ИСТОЧНИКИ И ОГРАНИЧЕНИЯ</div>{result.limitations.map((item, i) => <p key={i}>• {item}</p>)}<small>Источник: {result.source}. DEX tokens found: {result.socialFeedCount ?? 0}. Проверка: {new Date(result.checkedAt).toLocaleString("ru-RU")}.</small></section>
     </>}
     {history.length > 0 && <section className="panel scan-history"><div className="section-head"><div><div className="eyebrow">ЛОКАЛЬНАЯ ИСТОРИЯ</div><h2>Последние проверки</h2></div><button className="history-clear" onClick={() => { setHistory([]); localStorage.removeItem(HISTORY_KEY); }}>Очистить</button></div>{history.map(item => <div className="history-row" key={item.id}><span>{new Date(item.checkedAt).toLocaleString("ru-RU")}</span><b>{item.count} найдено</b><span>{item.top.join(", ") || "Аномалий нет"}</span></div>)}</section>}
-    <footer>Binance Futures · Поиск аномалий до пампа · Только LONG · Не торговый сигнал</footer>
+    <footer>Binance Futures · Поиск ранних импульсов · LONG only · Автопроверка при открытой странице</footer>
   </main>;
 }
