@@ -11,7 +11,7 @@ type Candidate = {
   support: number; resistance: number; change1m: number; change5m: number;
   change15m: number; change1h: number; score: number; signals: string[];
   entry: number; stop: number; target: number; structure: string;
-  stage: "early" | "pre-pump" | "impulse" | "extended";
+  stage: "early" | "pre-pump" | "impulse" | "extended" | "bearish";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number;
 };
@@ -29,7 +29,7 @@ function closedCandles(data: Kline[]) { return data.slice(0, -1); }
 function volumeRatio(data: Kline[], lookback: number) {
   const candles = closedCandles(data);
   if (candles.length < lookback + 1) return 0;
-  const last = number(candles.at(-1)?.[7]);
+  const last = number(candles[candles.length - 1][7]);
   const prior = candles.slice(-(lookback + 1), -1);
   const avg = prior.reduce((sum, k) => sum + number(k[7]), 0) / prior.length;
   return avg > 0 ? last / avg : 0;
@@ -38,11 +38,11 @@ function returnPct(data: Kline[], periods: number) {
   const candles = closedCandles(data);
   if (candles.length < periods) return 0;
   const first = number(candles[candles.length - periods][1]);
-  const last = number(candles.at(-1)?.[4]);
+  const last = number(candles[candles.length - 1][4]);
   return first > 0 ? (last / first - 1) * 100 : 0;
 }
 function buyRatio(data: Kline[]) {
-  const last = closedCandles(data).at(-1);
+  const last = closedCandles(data)[closedCandles(data).length - 1];
   return last ? number(last[10]) / Math.max(number(last[7]), 1) : 0;
 }
 async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
@@ -94,7 +94,7 @@ export async function GET() {
       const support = Math.min(...closed5.slice(-20).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-20).map(k => number(k[2])));
       const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0
-        ? (number(oi.at(-1)?.sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
+        ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
       const nearResistance = resistance > 0 && price <= resistance * 1.008 && price >= resistance * 0.985;
       const nearSupport = support > 0 && price >= support && price <= support * 1.015;
       const breakout = resistance > 0 && price > resistance * 1.001;
@@ -113,6 +113,11 @@ export async function GET() {
         (takerBuyRatio >= 0.64 && change1m > 0) || (change1m >= 0.35 && change5m > 0.25);
       if (!anomaly) return null;
 
+      const bearish = (change1m <= -0.8 && takerBuyRatio < 0.45) ||
+        (change5m <= -1.2 && takerBuyRatio < 0.48) ||
+        (price < support * 0.999 && takerBuyRatio < 0.48 && change5m < 0);
+      if (bearish) signals.push("Аномалия сопровождается давлением продавцов — не LONG-кандидат");
+
       const volumeScore = Math.min(28, Math.max(v1 / 4, v5 / 4, v15 / 4) * 28);
       const oiScore = oiChange1h === null ? 0 : Math.min(24, Math.max(0, oiChange1h) * 6);
       const buyerScore = Math.max(0, Math.min(18, (takerBuyRatio - 0.5) * 100));
@@ -120,12 +125,12 @@ export async function GET() {
       const fundingScore = funding === null ? 0 : funding <= 0 ? 5 : funding <= 0.00005 ? 4 : funding <= 0.0001 ? 2 : 0;
       const structureScore = (nearResistance ? 5 : 0) + (nearSupport ? 3 : 0) + (breakout ? 2 : 0);
       const timeframeScore = (change1h > 0 ? 2 : 0) + (change15m > 0 ? 2 : 0) + (change5m > 0 ? 2 : 0) + (change1m > 0 ? 2 : 0);
-      const score = Math.min(100, Math.round(volumeScore + oiScore + buyerScore + momentumScore + fundingScore + structureScore + timeframeScore));
+      const score = Math.max(0, Math.min(100, Math.round(volumeScore + oiScore + buyerScore + momentumScore + fundingScore + structureScore + timeframeScore - (bearish ? 25 : 0))));
 
       const alreadyExtended = change15m >= 5 || change1h >= 12;
       const impulse = change5m >= 0.7 || (change1m >= 0.35 && v1 >= 2.5);
       const prePump = !alreadyExtended && (nearResistance || nearSupport) && (oiChange1h ?? 0) >= 0.8;
-      const stage: Candidate["stage"] = alreadyExtended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
+      const stage: Candidate["stage"] = bearish ? "bearish" : alreadyExtended ? "extended" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
       const structure = breakout ? "Ранний выход выше локального максимума" : nearResistance ? "Поджатие к сопротивлению" : nearSupport ? "Реакция от поддержки" : "Аномалия без завершённой структуры";
       const entry = price;
       const stop = Math.min(price * 0.99, support > 0 && support < price ? support * 0.997 : price * 0.99);
@@ -144,9 +149,9 @@ export async function GET() {
       } satisfies Candidate;
     });
 
+    const priority = (stage: Candidate["stage"]) => stage === "bearish" || stage === "extended" ? 1 : 0;
     const candidates = scanned.filter((x): x is Candidate => Boolean(x))
-      .sort((a, b) => (a.stage === "extended" ? 1 : 0) - (b.stage === "extended" ? 1 : 0) || b.score - a.score)
-      .slice(0, 40);
+      .sort((a, b) => priority(a.stage) - priority(b.stage) || b.score - a.score).slice(0, 40);
     return NextResponse.json({
       checkedAt, source: "Binance USDⓈ-M Futures public market data",
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
@@ -155,6 +160,7 @@ export async function GET() {
         "Социальные упоминания, уникальные авторы и обсуждения пока не подключены: бесплатного надёжного общего источника для них в этом сканере нет.",
         "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель помечается как недоступный.",
         "Объём сравнивается с предыдущими закрытыми свечами этой же монеты на 1m, 5m и 15m — это отклонение от её собственной недавней нормы.",
+        "Аномалии с явным давлением продавцов остаются видимыми для наблюдения, но помечаются отдельно и опускаются ниже LONG-направленных кандидатов.",
         "1H/15M/5M/1M показывают направление структуры, но не заменяют полноценный анализ стакана, CVD и ликвидаций.",
         "Стоп и цель +1% — ценовые ориентиры, не расчёт размера позиции, комиссий или риска капитала. Сканер не является торговым сигналом."
       ],
