@@ -36,7 +36,7 @@ function volumeRatio(data: Kline[], lookback: number) {
 }
 function returnPct(data: Kline[], periods: number) {
   const candles = closedCandles(data);
-  if (candles.length < periods + 1) return 0;
+  if (candles.length < periods) return 0;
   const first = number(candles[candles.length - periods][1]);
   const last = number(candles.at(-1)?.[4]);
   return first > 0 ? (last / first - 1) * 100 : 0;
@@ -84,13 +84,9 @@ export async function GET() {
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 5) return null;
       processedCount++;
-      const v1 = volumeRatio(m1, 30);
-      const v5 = volumeRatio(m5, 20);
-      const v15 = volumeRatio(m15, 15);
-      const change1m = returnPct(m1, 1);
-      const change5m = returnPct(m5, 1);
-      const change15m = returnPct(m15, 3);
-      const change1h = returnPct(h1, 3);
+      const v1 = volumeRatio(m1, 30), v5 = volumeRatio(m5, 20), v15 = volumeRatio(m15, 15);
+      const change1m = returnPct(m1, 1), change5m = returnPct(m5, 1);
+      const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1);
       const takerBuyRatio = buyRatio(m5);
       const price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
@@ -102,8 +98,6 @@ export async function GET() {
       const nearResistance = resistance > 0 && price <= resistance * 1.008 && price >= resistance * 0.985;
       const nearSupport = support > 0 && price >= support && price <= support * 1.015;
       const breakout = resistance > 0 && price > resistance * 1.001;
-      const extension15m = change15m;
-
       const signals: string[] = [];
       if (v1 >= 2) signals.push(`Объём 1m: ${round(v1, 1)}× от собственной нормы`);
       if (v5 >= 1.8) signals.push(`Объём 5m: ${round(v5, 1)}× от собственной нормы`);
@@ -115,7 +109,6 @@ export async function GET() {
       if (breakout) signals.push("Цена вышла выше локального максимума 5m");
       if (change1m > 0.12 && change5m > 0) signals.push("Краткосрочное ускорение цены подтверждено на 1m/5m");
 
-      // A single strong deviation is enough to place an asset on the watchlist.
       const anomaly = v1 >= 2.5 || v5 >= 2 || v15 >= 2 || (oiChange1h !== null && oiChange1h >= 1.2) ||
         (takerBuyRatio >= 0.64 && change1m > 0) || (change1m >= 0.35 && change5m > 0.25);
       if (!anomaly) return null;
@@ -141,7 +134,7 @@ export async function GET() {
         volumeRatio1m: round(v1, 2), volumeRatio5m: round(v5, 2), volumeRatio15m: round(v15, 2),
         oiChange1h: oiChange1h === null ? null : round(oiChange1h), funding, takerBuyRatio: round(takerBuyRatio, 4),
         support, resistance, change1m: round(change1m), change5m: round(change5m), change15m: round(change15m), change1h: round(change1h),
-        score, signals, entry, stop, target: entry * 1.01, structure, stage, extension15m: round(extension15m),
+        score, signals, entry, stop, target: entry * 1.01, structure, stage, extension15m: round(change15m),
         timeframeStatus: {
           "1h": change1h > 0 ? "Рост" : "Слабость/снижение",
           "15m": change15m > 0 ? "Рост" : "Слабость/снижение",
@@ -162,7 +155,7 @@ export async function GET() {
         "Социальные упоминания, уникальные авторы и обсуждения пока не подключены: бесплатного надёжного общего источника для них в этом сканере нет.",
         "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель помечается как недоступный.",
         "Объём сравнивается с предыдущими закрытыми свечами этой же монеты на 1m, 5m и 15m — это отклонение от её собственной недавней нормы.",
-        "1H/15M/5M/1M показывают направление краткосрочной структуры, но не заменяют полноценный анализ стакана, CVD и ликвидаций.",
+        "1H/15M/5M/1M показывают направление структуры, но не заменяют полноценный анализ стакана, CVD и ликвидаций.",
         "Стоп и цель +1% — ценовые ориентиры, не расчёт размера позиции, комиссий или риска капитала. Сканер не является торговым сигналом."
       ],
     }, { headers: { "Cache-Control": "no-store, max-age=0" } });
