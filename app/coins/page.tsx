@@ -34,6 +34,21 @@ export default function CoinSearchPage() {
   const [lastRun, setLastRun] = useState("");
 
   useEffect(() => {
+    const timer = window.setInterval(() => {
+      setDetections(current => {
+        const next = current.filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
+        localStorage.setItem(DETECTIONS_KEY, JSON.stringify(next));
+        return next;
+      });
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setResult(current => current ? { ...current, candidates: detections } : current);
+  }, [detections]);
+
+  useEffect(() => {
     try {
       const saved = localStorage.getItem(HISTORY_KEY);
       if (saved) setHistory(JSON.parse(saved));
@@ -125,6 +140,7 @@ export default function CoinSearchPage() {
               <div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div>
               <div className="coin-status" data-ready={actionable}>{actionable ? "Есть признаки LONG" : "Наблюдение"}</div>
             </div>
+            <div className="coin-quick-stats"><div><span>Объём 5m</span><b>{coin.volumeRatio.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div><div><span>Импульс 5m</span><b>{pct(coin.change5m)}</b></div></div>
             <details className="coin-details"><summary>Подробности и LONG-сценарий</summary><div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
             <div className="coin-stats">
               <div><span>Объём / норма 5m</span><b className={coin.volumeRatio >= 2 ? "positive" : ""}>{coin.volumeRatio.toFixed(2)}×</b></div>
