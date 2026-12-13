@@ -96,21 +96,25 @@ export async function GET() {
       }
       const funding = premiumMap.get(ticker.symbol) ?? null;
       const signals: string[] = [];
-      let score = 0;
-      if (volumeRatio >= 3) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 3; }
-      else if (volumeRatio >= 2) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 2; }
-      else if (volumeRatio >= 1.8) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 1; }
-      if (oiChange1h !== null && oiChange1h >= 3) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 3; }
-      else if (oiChange1h !== null && oiChange1h >= 1.5) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 2; }
-      else if (oiChange1h !== null && oiChange1h >= 0.6) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 1; }
-      if (takerBuyRatio >= 0.62 && change5m >= 0.15) { signals.push(`Преобладают покупки: taker buy ${round(takerBuyRatio * 100, 1)}%`); score += 2; }
-      if (change5m >= 0.5 && takerBuyRatio >= 0.55) { signals.push(`Положительный импульс 5m: +${round(change5m, 2)}%`); score += 1; }
-      if (funding !== null && funding <= 0.00005) signals.push(`Funding нейтральный/отрицательный: ${round(funding * 100, 4)}%`);
-      const hasAnomaly = volumeRatio >= 1.8 || (oiChange1h !== null && oiChange1h >= 1.5) ||
-        (takerBuyRatio >= 0.62 && change5m >= 0.15) || (change5m >= 0.8 && takerBuyRatio >= 0.55);
-      if (!hasAnomaly) return null;
       const nearSupport = support > 0 && (price / support - 1) <= 0.012;
       const breakout = resistance > 0 && price >= resistance * 0.997;
+      if (volumeRatio >= 1.8) signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`);
+      if (oiChange1h !== null && oiChange1h >= 0.6) signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`);
+      if (takerBuyRatio >= 0.55) signals.push(`Активность покупателей: taker buy ${round(takerBuyRatio * 100, 1)}%`);
+      if (change5m >= 0.15) signals.push(`Положительный импульс 5m: +${round(change5m, 2)}%`);
+      if (funding !== null && funding <= 0.00005) signals.push(`Funding нейтральный/отрицательный: ${round(funding * 100, 4)}%`);
+
+      // Weighted anomaly strength: volume 25, OI 25, buyers 20, momentum 15, funding 5, structure 10.
+      const volumeScore = volumeRatio >= 5 ? 25 : volumeRatio >= 3 ? 21 : volumeRatio >= 2 ? 15 : volumeRatio >= 1.8 ? 10 : 0;
+      const oiScore = oiChange1h === null ? 0 : oiChange1h >= 5 ? 25 : oiChange1h >= 3 ? 21 : oiChange1h >= 1.5 ? 15 : oiChange1h >= 0.6 ? 8 : 0;
+      const buyerScore = takerBuyRatio >= 0.68 ? 20 : takerBuyRatio >= 0.62 ? 17 : takerBuyRatio >= 0.58 ? 13 : takerBuyRatio >= 0.55 ? 8 : 0;
+      const momentumScore = change5m >= 1.2 ? 15 : change5m >= 0.8 ? 13 : change5m >= 0.5 ? 10 : change5m >= 0.15 ? 6 : 0;
+      const fundingScore = funding === null ? 0 : funding <= 0 ? 5 : funding <= 0.00005 ? 4 : funding <= 0.0001 ? 2 : 0;
+      const structureScore = breakout ? 10 : nearSupport ? 8 : (price > support && price < resistance) ? 3 : 0;
+      const score = Math.min(100, Math.round(volumeScore + oiScore + buyerScore + momentumScore + fundingScore + structureScore));
+      const hasAnomaly = volumeRatio >= 1.8 || (oiChange1h !== null && oiChange1h >= 0.6) ||
+        (takerBuyRatio >= 0.62 && change5m >= 0.15) || (change5m >= 0.8 && takerBuyRatio >= 0.55);
+      if (!hasAnomaly) return null;
       const entry = price;
       const stop = Math.max(support * 0.997, entry * 0.99);
       const target = entry * 1.01;
