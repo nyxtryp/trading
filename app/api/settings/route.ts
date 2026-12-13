@@ -2,9 +2,7 @@ import { NextResponse } from "next/server";
 import { initializeSettings } from "@/lib/db";
 import { moscowDateKey } from "@/lib/plan";
 
-import { isAuthenticated } from "@/lib/auth";
 export async function POST(request: Request) {
-  if (!isAuthenticated(request)) return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   try {
     const startDate = moscowDateKey();
     const created = await initializeSettings({
