@@ -12,7 +12,7 @@ type Candidate = {
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number; social: SocialSignal;
 };
-type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; candidates: Candidate[]; limitations: string[]; error?: string; socialFeedCount?: number };
+type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
@@ -116,7 +116,7 @@ export default function CoinSearchPage() {
     </section>
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю расширенный список рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
     {result && !loading && <>
-      <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. Новых сейчас: {result.currentCandidateCount ?? result.candidates.length}. В наблюдении: {result.candidates.length}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
+      <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. Новых сейчас: {result.currentCandidateCount ?? result.candidates.length}. Всего аномалий: {result.totalCandidateCount ?? result.candidates.length}; показано: {result.candidates.length}; скрыто из-за лимита: {result.hiddenCandidateCount ?? 0}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
       {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Автопоиск продолжится через три минуты. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
           const saved = coin as SavedCandidate;
