@@ -194,6 +194,7 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
   const count = (args.length - 3) / 8;
   args[2] = count;
   if (!count) return {};
-  const raw = await redis.eval<string>(STATS_SCRIPT, [KEY], args);
-  return raw ? JSON.parse(raw) as Record<string, BaselineStats> : {};
+  const rawResult: unknown = await redis.eval(STATS_SCRIPT, [KEY], args);
+  const raw = typeof rawResult === "string" ? rawResult : Array.isArray(rawResult) ? rawResult[0] : rawResult;
+  return raw ? JSON.parse(String(raw)) as Record<string, BaselineStats> : {};
 }
