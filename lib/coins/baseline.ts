@@ -198,3 +198,46 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
   const raw = typeof rawResult === "string" ? rawResult : Array.isArray(rawResult) ? rawResult[0] : rawResult;
   return raw ? JSON.parse(String(raw)) as Record<string, BaselineStats> : {};
 }
+
+export async function getBaselineSummary() {
+  const script = `
+    local key = KEYS[1]
+    local rows = redis.call("HGETALL", key)
+    local symbols = math.floor(#rows / 2)
+    local total = 0
+    local ready = 0
+    local minCount = nil
+    local maxCount = 0
+    local oldest = nil
+    local newest = nil
+    for i = 2, #rows, 2 do
+      local samples = cjson.decode(rows[i])
+      local n = #samples
+      total = total + n
+      if n >= 24 then ready = ready + 1 end
+      if minCount == nil or n < minCount then minCount = n end
+      if n > maxCount then maxCount = n end
+      for _, sample in ipairs(samples) do
+        local ts = tonumber(sample[1])
+        if oldest == nil or ts < oldest then oldest = ts end
+        if newest == nil or ts > newest then newest = ts end
+      end
+    end
+    return cjson.encode({
+      symbols = symbols,
+      samples = total,
+      readySymbols = ready,
+      minSamplesPerSymbol = minCount or 0,
+      maxSamplesPerSymbol = maxCount,
+      oldestSampleAt = oldest and os.date("!%Y-%m-%dT%H:%M:%SZ", oldest / 1000) or nil,
+      newestSampleAt = newest and os.date("!%Y-%m-%dT%H:%M:%SZ", newest / 1000) or nil
+    })
+  `;
+  const result: unknown = await redis.eval(script, [KEY], []);
+  const raw = typeof result === "string" ? result : Array.isArray(result) ? result[0] : result;
+  return raw ? JSON.parse(String(raw)) as {
+    symbols: number; samples: number; readySymbols: number;
+    minSamplesPerSymbol: number; maxSamplesPerSymbol: number;
+    oldestSampleAt: string | null; newestSampleAt: string | null;
+  } : { symbols: 0, samples: 0, readySymbols: 0, minSamplesPerSymbol: 0, maxSamplesPerSymbol: 0, oldestSampleAt: null, newestSampleAt: null };
+}
