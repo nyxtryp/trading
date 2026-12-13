@@ -99,16 +99,20 @@ export async function GET() {
       let score = 0;
       if (volumeRatio >= 3) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 3; }
       else if (volumeRatio >= 2) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 2; }
-      if (oiChange1h !== null && oiChange1h >= 1.5) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 3; }
-      else if (oiChange1h !== null && oiChange1h >= 0.6) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 2; }
-      if (takerBuyRatio >= 0.58) { signals.push(`Преобладают покупки: taker buy ${round(takerBuyRatio * 100, 1)}%`); score += 2; }
-      if (change5m >= 0.35) { signals.push(`Положительный импульс 5m: +${round(change5m, 2)}%`); score += 1; }
-      if (funding !== null && funding <= 0.00005) { signals.push(`Funding не перегрет: ${round(funding * 100, 4)}%`); score += 1; }
-      if (!signals.length) return null;
+      else if (volumeRatio >= 1.8) { signals.push(`Объём 5m: ${round(volumeRatio, 1)}× от средней нормы`); score += 1; }
+      if (oiChange1h !== null && oiChange1h >= 3) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 3; }
+      else if (oiChange1h !== null && oiChange1h >= 1.5) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 2; }
+      else if (oiChange1h !== null && oiChange1h >= 0.6) { signals.push(`Open Interest за час: +${round(oiChange1h, 2)}%`); score += 1; }
+      if (takerBuyRatio >= 0.62 && change5m >= 0.15) { signals.push(`Преобладают покупки: taker buy ${round(takerBuyRatio * 100, 1)}%`); score += 2; }
+      if (change5m >= 0.5 && takerBuyRatio >= 0.55) { signals.push(`Положительный импульс 5m: +${round(change5m, 2)}%`); score += 1; }
+      if (funding !== null && funding <= 0.00005) signals.push(`Funding нейтральный/отрицательный: ${round(funding * 100, 4)}%`);
+      const hasAnomaly = volumeRatio >= 1.8 || (oiChange1h !== null && oiChange1h >= 1.5) ||
+        (takerBuyRatio >= 0.62 && change5m >= 0.15) || (change5m >= 0.8 && takerBuyRatio >= 0.55);
+      if (!hasAnomaly) return null;
       const nearSupport = support > 0 && (price / support - 1) <= 0.012;
       const breakout = resistance > 0 && price >= resistance * 0.997;
       const entry = price;
-      const stop = Math.min(support * 0.997, entry * 0.992);
+      const stop = Math.max(support * 0.997, entry * 0.99);
       const target = entry * 1.01;
       const structure = breakout ? "У верхней границы / возможный пробой" : nearSupport ? "Рядом с локальной поддержкой" : change5m > 0 ? "Положительный краткосрочный импульс" : "Аномалия есть, структура требует подтверждения";
       return {
