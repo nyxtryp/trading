@@ -1,5 +1,21 @@
 {
   "regions": [
     "fra1"
-  ]
+  ],
+  "schedules": {
+    "coin-baseline-collector": {
+      "schedule": "*/15 * * * *",
+      "function": "app/api/coins/collect/route.ts",
+      "timezone": "UTC"
+    }
+  },
+  "functions": {
+    "app/api/coins/collect/route.ts": {
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  }
 }
