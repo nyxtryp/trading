@@ -4,10 +4,14 @@ import { useEffect, useState } from "react";
 
 type Candidate = {
   symbol: string; price: number; change24h: number; quoteVolume24h: number;
-  volumeRatio: number; oiChange1h: number | null; funding: number | null;
-  takerBuyRatio: number; support: number; resistance: number; change5m: number;
-  score: number; signals: string[]; entry: number; stop: number; target: number;
-  structure: string;
+  volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number;
+  oiChange1h: number | null; funding: number | null; takerBuyRatio: number;
+  support: number; resistance: number; change1m: number; change5m: number;
+  change15m: number; change1h: number; score: number; signals: string[];
+  entry: number; stop: number; target: number; structure: string;
+  stage: "early" | "pre-pump" | "impulse" | "extended";
+  timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
+  extension15m: number;
 };
 type ScanResult = {
   checkedAt: string; source: string; universeSize: number; scannedCount: number;
@@ -17,14 +21,14 @@ type ScanResult = {
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
-const DETECTION_TTL = 2 * 60 * 60 * 1000;
-const ageLabel = (from: string) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 60000)); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
-
 const HISTORY_KEY = "trading180-coin-scan-history";
+const DETECTION_TTL = 2 * 60 * 60 * 1000;
 const money = (n: number) => n >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 4 }) : n >= 1 ? n.toFixed(4) : n.toPrecision(5);
 const pct = (n: number | null, digits = 2) => n === null ? "Нет данных" : `${n > 0 ? "+" : ""}${n.toFixed(digits)}%`;
 const fundingPct = (n: number | null) => n === null ? "Нет данных" : `${(n * 100).toFixed(4)}%`;
 const compact = (n: number) => n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${(n / 1e3).toFixed(0)}K`;
+const ageLabel = (from: string) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 60000)); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
+const stageLabel = (stage: Candidate["stage"]) => ({ early: "Ранняя аномалия", "pre-pump": "Подготовка", impulse: "Начало импульса", extended: "Уже разогнана" })[stage];
 
 export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -34,21 +38,6 @@ export default function CoinSearchPage() {
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setDetections(current => {
-        const next = current.filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
-        localStorage.setItem(DETECTIONS_KEY, JSON.stringify(next));
-        return next;
-      });
-    }, 30000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    setResult(current => current ? { ...current, candidates: detections } : current);
-  }, [detections]);
 
   useEffect(() => {
     try {
@@ -64,9 +53,19 @@ export default function CoinSearchPage() {
     } catch { /* ignore invalid local history */ }
   }, []);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setDetections(current => {
+        const next = current.filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
+        localStorage.setItem(DETECTIONS_KEY, JSON.stringify(next));
+        return next;
+      });
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   async function scan() {
-    setLoading(true);
-    setError("");
+    setLoading(true); setError("");
     try {
       const response = await fetch("/api/coins", { cache: "no-store" });
       const data = await response.json() as ScanResult;
@@ -77,16 +76,11 @@ export default function CoinSearchPage() {
         const old = previous.get(candidate.symbol);
         previous.set(candidate.symbol, { ...candidate, firstSeen: old?.firstSeen ?? data.checkedAt, lastSeen: data.checkedAt });
       }
-      const merged = [...previous.values()].sort((a, b) => b.score - a.score);
+      const merged = [...previous.values()].sort((a, b) => (a.stage === "extended" ? 1 : 0) - (b.stage === "extended" ? 1 : 0) || b.score - a.score);
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
       setResult({ ...data, currentCandidateCount: data.candidates.length, candidates: merged });
-      const item: HistoryItem = {
-        id: data.checkedAt,
-        checkedAt: data.checkedAt,
-        count: data.candidates.length,
-        top: data.candidates.slice(0, 5).map(x => x.symbol),
-      };
+      const item: HistoryItem = { id: data.checkedAt, checkedAt: data.checkedAt, count: data.candidates.length, top: data.candidates.slice(0, 5).map(x => x.symbol) };
       setHistory(current => {
         const next = [item, ...current.filter(x => x.id !== item.id)].slice(0, 20);
         localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
@@ -94,94 +88,93 @@ export default function CoinSearchPage() {
       });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Ошибка соединения");
-    } finally {
-      setLoading(false);
-    }
+    } finally { setLoading(false); }
   }
 
   return <main className="shell">
     <header className="top">
-      <div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Автоматический сканер Binance Futures · LONG only</div></div>
+      <div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее обнаружение пампов · Binance Futures · LONG only</div></div>
       <div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div>
     </header>
 
     <section className="panel coin-intro">
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div>
-      <h1>Поиск монет</h1>
-      <p>Сканер сам проверяет ликвидные USDT-перпетуалы и ищет необычный объём, рост Open Interest и активность покупателей. Достаточно одного сильного отклонения, чтобы монета появилась в результатах.</p>
+      <h1>Охота за ранними пампами</h1>
+      <p>Ищем не лидеров роста, а монеты, у которых активность только начинает отклоняться от их собственной нормы. Одной сильной аномалии достаточно, чтобы добавить монету в наблюдение.</p>
       <div className="scanner-summary">
-        <div><b>120</b><span>монет с высокой ликвидностью</span></div>
-        <div><b>5m</b><span>сравнение объёма с собственной нормой</span></div>
-        <div><b>LONG</b><span>только поиск возможностей для роста</span></div>
+        <div><b>1m / 5m / 15m</b><span>объём относительно собственной нормы</span></div>
+        <div><b>OI + покупки</b><span>приток позиций и активность taker</span></div>
+        <div><b>1H / 15M / 5M / 1M</b><span>контекст и стадия движения</span></div>
       </div>
       <button className="primary scan-button" onClick={scan} disabled={loading}>
-        {loading ? <><span className="spinner" /> Сканирую Binance Futures…</> : <><span>⌕</span> Найти монеты</>}
+        {loading ? <><span className="spinner" /> Проверяю рынок…</> : <><span>⌕</span> Найти ранние аномалии</>}
       </button>
-      <div className="scan-foot">{lastRun ? `Последняя проверка: ${new Date(lastRun).toLocaleString("ru-RU")}` : "Нажми кнопку — поиск запустится автоматически, без ввода запросов."}</div>
+      <div className="scan-foot">{lastRun ? `Последняя проверка: ${new Date(lastRun).toLocaleString("ru-RU")}` : "Один клик — автоматическая проверка ликвидных USDT-перпетуалов, без ручных запросов."}</div>
       {error && <div className="scan-error">{error}</div>}
     </section>
 
-    {loading && <section className="panel scan-loading">
-      <div className="spinner large" />
-      <b>Проверяю рынок Binance Futures</b>
-      <span>Получаю объём, историю Open Interest, funding и структуру цены. Это может занять до минуты.</span>
-    </section>}
+    {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю объём 1m/5m/15m, Open Interest и направление 1H/15M/5M/1M.</span></section>}
 
     {result && !loading && <>
       <section className="scan-result-head">
-        <div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Найденные аномалии</h2><p>Данные получены по {result.scannedCount} из {result.requestedCount ?? result.universeSize} монет; без данных: {result.unavailableCount ?? 0}. Новых аномалий в этом скане: {result.currentCandidateCount ?? result.candidates.length}. Активных обнаружений: {result.candidates.length}.</p></div>
-        <div className="result-count"><b>{result.candidates.length}</b><span>кандидатов</span></div>
+        <div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. Новых сейчас: {result.currentCandidateCount ?? result.candidates.length}. В наблюдении: {result.candidates.length}.</p></div>
+        <div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div>
       </section>
-      {result.candidates.length === 0 ? <section className="panel empty-result">
-        <b>Сильных аномалий пока не найдено</b><p>Это не ошибка. Попробуй повторить сканирование позже — сканер не будет придумывать сигналы, если рынок их не показывает.</p>
-      </section> : <div className="coin-results">
-        {result.candidates.map((coin, index) => {
-          const actionable = coin.price >= coin.support && coin.change5m > 0.15 && coin.change5m <= 1 && coin.takerBuyRatio >= 0.55 && (coin.volumeRatio >= 1.8 || (coin.oiChange1h ?? 0) >= 1.5);
+      {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Это нормально: сканер не подменяет отсутствие необычной активности случайными сигналами.</p></section> :
+        <div className="coin-results">{result.candidates.map((coin, index) => {
+          const saved = coin as SavedCandidate;
+          const expanded = expandedSymbol === coin.symbol;
           return <article className="panel coin-card" key={coin.symbol}>
             <div className="coin-card-top">
               <div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div>
-              <div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-ready={actionable}>{actionable ? "LONG-кандидат" : "Наблюдение"}</div></div>
+              <div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-ready={coin.stage !== "extended"}>{stageLabel(coin.stage)}</div></div>
             </div>
-            <div className="coin-quick-stats"><div><span>Объём 5m</span><b>{coin.volumeRatio.toFixed(1)}×</b></div><div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div><div><span>Импульс 5m</span><b>{pct(coin.change5m)}</b></div></div>
-            <div className="coin-age-line">В списке: {('firstSeen' in coin) ? ageLabel((coin as SavedCandidate).firstSeen) : 'сейчас'} · Последнее обнаружение: {('lastSeen' in coin) ? ageLabel((coin as SavedCandidate).lastSeen) + ' назад' : 'сейчас'}</div>
-            <div className="coin-details"><button type="button" className="coin-details-toggle" aria-expanded={expandedSymbol === coin.symbol} onClick={() => setExpandedSymbol(current => current === coin.symbol ? null : coin.symbol)}><span>Подробности и LONG-сценарий</span><span className="coin-toggle-icon">{expandedSymbol === coin.symbol ? "−" : "+"}</span></button>{expandedSymbol === coin.symbol && <div className="coin-details-content"><div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
-            <div className="coin-stats">
-              <div><span>Объём / норма 5m</span><b className={coin.volumeRatio >= 2 ? "positive" : ""}>{coin.volumeRatio.toFixed(2)}×</b></div>
-              <div><span>Open Interest / 1ч</span><b className={(coin.oiChange1h ?? 0) > 0 ? "positive" : ""}>{pct(coin.oiChange1h)}</b></div>
-              <div><span>Funding</span><b>{fundingPct(coin.funding)}</b></div>
-              <div><span>Покупки taker</span><b>{(coin.takerBuyRatio * 100).toFixed(1)}%</b></div>
-              <div><span>Изменение 24ч</span><b className={coin.change24h >= 0 ? "positive" : "negative"}>{pct(coin.change24h)}</b></div>
-              <div><span>Оборот 24ч</span><b>{compact(coin.quoteVolume24h)}</b></div>
+            <div className="coin-quick-stats">
+              <div><span>Объём 1m</span><b>{coin.volumeRatio1m.toFixed(1)}×</b></div>
+              <div><span>Объём 5m</span><b>{coin.volumeRatio5m.toFixed(1)}×</b></div>
+              <div><span>OI / 1ч</span><b>{pct(coin.oiChange1h)}</b></div>
+              <div><span>Taker buy</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div>
             </div>
-            <div className="coin-levels">
-              <div><span>Поддержка</span><b>${money(coin.support)}</b></div>
-              <div><span>Сопротивление</span><b>${money(coin.resistance)}</b></div>
+            <div className="coin-age-line">Обнаружена: {"firstSeen" in coin ? ageLabel(saved.firstSeen) + " назад" : "сейчас"} · Последний раз: {"lastSeen" in coin ? ageLabel(saved.lastSeen) + " назад" : "сейчас"} · 15m: {pct(coin.change15m)}</div>
+            <div className="coin-details">
+              <button type="button" className="coin-details-toggle" aria-expanded={expanded} onClick={() => setExpandedSymbol(expanded ? null : coin.symbol)}><span>Сигналы, таймфреймы и уровни</span><span className="coin-toggle-icon">{expanded ? "−" : "+"}</span></button>
+              {expanded && <div className="coin-details-content">
+                <div className="coin-signal-list">{coin.signals.map(signal => <span key={signal}>• {signal}</span>)}</div>
+                <div className="coin-stats">
+                  <div><span>Объём 1m / норма</span><b>{coin.volumeRatio1m.toFixed(2)}×</b></div>
+                  <div><span>Объём 5m / норма</span><b>{coin.volumeRatio5m.toFixed(2)}×</b></div>
+                  <div><span>Объём 15m / норма</span><b>{coin.volumeRatio15m.toFixed(2)}×</b></div>
+                  <div><span>Open Interest / 1ч</span><b>{pct(coin.oiChange1h)}</b></div>
+                  <div><span>Funding</span><b>{fundingPct(coin.funding)}</b></div>
+                  <div><span>Оборот 24ч</span><b>{compact(coin.quoteVolume24h)}</b></div>
+                  <div><span>Изменение 1m</span><b>{pct(coin.change1m)}</b></div>
+                  <div><span>Изменение 5m</span><b>{pct(coin.change5m)}</b></div>
+                  <div><span>Изменение 1h</span><b>{pct(coin.change1h)}</b></div>
+                </div>
+                <div className="coin-levels">
+                  <div><span>Поддержка 5m</span><b>${money(coin.support)}</b></div>
+                  <div><span>Сопротивление 5m</span><b>${money(coin.resistance)}</b></div>
+                  <div><span>Структура</span><b>{coin.structure}</b></div>
+                </div>
+                <div className="coin-trade-plan">
+                  <div className="trade-plan-title">Состояние таймфреймов</div>
+                  <div className="coin-levels trade-levels">
+                    {(["1h", "15m", "5m", "1m"] as const).map(tf => <div key={tf}><span>{tf.toUpperCase()}</span><b>{coin.timeframeStatus[tf]}</b></div>)}
+                  </div>
+                  {coin.stage === "extended" ? <p className="negative">Движение уже сильно растянуто. Не догонять; ждать нового накопления и ретеста.</p> : <p>Стадия: {stageLabel(coin.stage)}. Это наблюдение за аномалией, а не команда на вход. Перед сделкой отдельно проверять точку входа, поддержку и риск.</p>}
+                </div>
+              </div>}
             </div>
-            <div className="coin-trade-plan">
-              <div className="trade-plan-title">LONG-сценарий <small>{coin.structure}</small></div>
-              {actionable ? <><div className="coin-levels trade-levels">
-                <div><span>Возможная зона входа</span><b>${money(coin.entry)}</b></div>
-                <div><span>Стоп-ориентир</span><b className="negative">${money(coin.stop)}</b></div>
-                <div><span>Цель +1%</span><b className="positive">${money(coin.target)}</b></div>
-              </div><p>Это ценовые ориентиры по 5m, не готовый сигнал и не расчёт риска. Размер позиции, плечо, комиссии и усреднения здесь не учитываются.</p></> : <p>Пока нет достаточного подтверждения для входа. Следи за удержанием поддержки или пробоем сопротивления с покупателями.</p>}
-            </div>
-
-            </div>}</div>
             <div className="coin-card-bottom"><span>Сила аномалии: {coin.score}/100</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
           </article>;
-        })}
-      </div>}
-      <section className="panel scan-notes">
-        <div className="eyebrow">ОГРАНИЧЕНИЯ ДАННЫХ</div>
-        {result.limitations.map((item, i) => <p key={i}>• {item}</p>)}
-        <small>Источник: {result.source}. Проверка: {new Date(result.checkedAt).toLocaleString("ru-RU")}.</small>
-      </section>
+        })}</div>}
+      <section className="panel scan-notes"><div className="eyebrow">ИСТОЧНИКИ И ОГРАНИЧЕНИЯ</div>{result.limitations.map((item, i) => <p key={i}>• {item}</p>)}<small>Источник: {result.source}. Проверка: {new Date(result.checkedAt).toLocaleString("ru-RU")}.</small></section>
     </>}
 
     {history.length > 0 && <section className="panel scan-history">
       <div className="section-head"><div><div className="eyebrow">ЛОКАЛЬНАЯ ИСТОРИЯ</div><h2>Последние проверки</h2></div><button className="history-clear" onClick={() => { setHistory([]); localStorage.removeItem(HISTORY_KEY); }}>Очистить</button></div>
       {history.map(item => <div className="history-row" key={item.id}><span>{new Date(item.checkedAt).toLocaleString("ru-RU")}</span><b>{item.count} найдено</b><span>{item.top.join(", ") || "Аномалий нет"}</span></div>)}
     </section>}
-    <footer>Рыночные данные Binance · Только поиск LONG · Ценовые ориентиры не являются расчётом размера позиции или максимального риска</footer>
+    <footer>Binance Futures · Поиск аномалий до пампа · Только LONG · Не торговый сигнал</footer>
   </main>;
 }
