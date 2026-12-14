@@ -178,7 +178,8 @@ export async function GET(request?: Request) {
     const coreSymbols = new Set(core.map(t => t.symbol));
     const rotating = valid.filter(t => !coreSymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
     const rotationSize = 280;
-    const rotationWindowMs = Number(new URL(request?.url ?? "https://internal/api/coins").searchParams.get("rotationWindowMs") ?? 180000);\n    const rotationSlot = Math.floor(Date.now() / Math.max(180000, Number.isFinite(rotationWindowMs) ? rotationWindowMs : 180000));
+    const rotationWindowMs = Number(new URL(request?.url ?? "https://internal/api/coins").searchParams.get("rotationWindowMs") ?? 180000);
+    const rotationSlot = Math.floor(Date.now() / Math.max(180000, Number.isFinite(rotationWindowMs) ? rotationWindowMs : 180000));
     const rotationOffset = rotating.length ? (rotationSlot * rotationSize) % rotating.length : 0;
     const rotatingSlice = Array.from({ length: Math.min(rotationSize, rotating.length) }, (_, i) => rotating[(rotationOffset + i) % rotating.length]);
     const universe = [...core, ...rotatingSlice];
