@@ -134,3 +134,23 @@ tr.day-future{color:#8290a5}
 /* Five compact indicators on pump-watch cards */
 .coin-quick-stats{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media(max-width:600px){.coin-quick-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* Compact server discovery journal: visible context without pushing cards away */
+.scanner-journal{width:100%;max-width:980px;margin:14px auto 18px;padding:15px 17px}
+.scanner-journal-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:12px}
+.scanner-journal-head h2{font-size:16px;margin-top:5px}
+.scanner-journal-head p{font-size:10px;line-height:1.45;margin:4px 0 0;color:var(--muted)}
+.journal-count{flex:0 0 auto;text-align:right}
+.journal-count b{display:block;font-size:19px;color:#cfe0fb}
+.journal-count span{font-size:9px;color:var(--muted)}
+.scanner-journal-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;max-height:184px;overflow:auto;padding-right:3px}
+.scanner-journal-item{min-width:0;padding:9px 10px;background:#0b1220;border:1px solid #26364e;border-radius:9px}
+.journal-coin{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.journal-coin b{font-size:12px;color:#e4edfc}
+.journal-coin span{font-size:10px;font-weight:800;color:var(--green)}
+.journal-stage{font-size:10px;color:#b9c9df;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.journal-time{font-size:9px;color:var(--muted);margin-top:5px;line-height:1.4}
+.journal-empty{padding:10px 12px;border:1px dashed #34445d;border-radius:8px;color:var(--muted);font-size:10px}
+@media(max-width:850px){.scanner-journal-list{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.scanner-journal{padding:12px;margin:12px 0 14px}.scanner-journal-head{align-items:flex-start}.scanner-journal-head h2{font-size:14px}.scanner-journal-head p{max-width:230px}.scanner-journal-list{grid-template-columns:minmax(0,1fr);max-height:190px}.scanner-journal-item{padding:8px 9px}}
