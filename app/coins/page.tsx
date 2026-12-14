@@ -130,7 +130,7 @@ export default function CoinSearchPage() {
   }, []);
 
   return <main className="shell">
-    <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее обнаружение пампов · Binance Futures · LONG only</div></div><div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div></header>
+    <header className="top"><div><div className="brand">TRADING <span>180 DAYS</span></div><div className="sub">Раннее выявление рыночной активности · Binance Futures · LONG only</div></div><div className="top-actions"><a className="nav-link" href="/">← К торговому плану</a><div className="live"><i /> BINANCE</div></div></header>
     <section className="panel coin-intro">
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div><h1>Сканер рыночных импульсов</h1>
       <p>Находим монеты, в которых активность начинает выходить за пределы обычного уровня: ускоряются объёмы, подключаются покупатели, растёт открытый интерес и меняется структура цены. Цель — заметить движение на ранней стадии, пока оно ещё не попало в список очевидных лидеров роста. Сканер обновляет кандидатов каждые 3 минуты, а фоновая история рынка накапливается независимо от открытой страницы.</p>
