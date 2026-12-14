@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { calculateBaselineStats, saveBaselineSamples, type BaselineSample } from "@/lib/coins/baseline";
+import { calculateBaselineStats, saveBaselineSamples, saveDetectionEvents, type BaselineSample, type DetectionEvent } from "@/lib/coins/baseline";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -356,6 +356,8 @@ export async function GET() {
     const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.absorption, ...buckets.pullback, ...buckets.impulse, ...buckets.extended, ...buckets.bearish,
       ...candidates.filter(x => !picked.has(x.symbol)).slice(0, 15)]
       .sort((a, b) => b.score - a.score).slice(0, 70);
+    const detectionEvents: DetectionEvent[] = selectedCandidates.map(item => ({ symbol: item.symbol, checkedAt, price: item.price, score: item.score, stage: item.stage, pipelineStage: item.pipelineStage, change1m: item.change1m, change5m: item.change5m, change15m: item.change15m, change1h: item.change1h, volumeRatio1m: item.volumeRatio1m, volumeRatio5m: item.volumeRatio5m, sustainedVolumeRatio: item.sustainedVolumeRatio, oiChange1h: item.oiChange1h, takerBuyRatio: item.takerBuyRatio }));
+    await saveDetectionEvents(detectionEvents, checkedAt).catch(error => console.error("Detection event save failed", error));
     return NextResponse.json({
       checkedAt, source: "Binance USDⓈ-M Futures + free DexScreener discovery feeds",
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
