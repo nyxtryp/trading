@@ -258,7 +258,7 @@ export async function GET() {
       return { ...item, largeTradeCount, largeTradeVolumeRatio, largeBuyShare, largeTradeSampled: Boolean(trades?.sampled), anomaly: item.anomaly || largeBuyActivity };
     });
     const baselineSamples: BaselineSample[] = withOi.map(item => ({ symbol: item.symbol, volume1m: round(item.v1, 3), volume5m: round(item.v5, 3), volume15m: round(item.v15, 3), sustainedVolume: round(item.sustainedVolumeRatio, 3), oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h, 3), takerBuyRatio: round(item.takerBuyRatio, 4), change1h: round(item.change1h, 3) }));
-    const baselineStats = await calculateBaselineStats(baselineSamples, checkedAt).catch(() => ({}));
+    const baselineStats = await calculateBaselineStats(baselineSamples, checkedAt).catch((): Record<string, import("@/lib/coins/baseline").BaselineStats> => ({}));
     const candidates: Candidate[] = withOi.filter(item => item.anomaly || (baselineStats[item.symbol]?.score ?? 0) >= 4).map(item => {
       const bearishPressure = item.change1m <= -1.2 || item.change5m <= -1.8 ||
         (item.change1m <= -0.45 && item.takerBuyRatio < 0.44) ||
