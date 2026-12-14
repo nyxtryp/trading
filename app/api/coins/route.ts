@@ -6,7 +6,7 @@ export const maxDuration = 60;
 type Kline = (string | number)[];
 type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
 type Candidate = {
-  symbol: string; price: number; change24h: number; change3h: number; quoteVolume24h: number;
+  symbol: string; price: number; change24h: number; change3h: number; change6h: number; quoteVolume24h: number;
   volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number; sustainedVolumeRatio: number;
   largeTradeCount: number; largeTradeVolumeRatio: number; largeBuyShare: number; largeTradeSampled: boolean; compression1h: number; compression4h: number;
   oiChange1h: number | null; funding: number | null; takerBuyRatio: number;
@@ -159,7 +159,7 @@ async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
   return empty;
 }
 
-export async function GET() {
+export async function GET(request?: Request) {
   const checkedAt = new Date().toISOString();
   try {
     const [exchange, tickers, premiums, socialMap] = await Promise.all([
@@ -172,20 +172,18 @@ export async function GET() {
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => [s.symbol, s]));
     const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT", "USDEUSDT", "USDSUSDT", "USTCUSDT"]);
-    const valid = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && number(t.quoteVolume) >= 200_000);
-    const volumeLeaders = [...valid].sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 200);
-    const momentumLeaders = [...valid].sort((a, b) => number(b.priceChangePercent) - number(a.priceChangePercent)).slice(0, 110);
-    const recentlyListed = [...valid].filter(t => {
-      const onboard = allowed.get(t.symbol)?.onboardDate ?? 0;
-      return onboard > 0 && Date.now() - onboard < 45 * 86400000;
-    }).sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 80);
-    const selected = new Map<string, Ticker>();
-    for (const t of [...volumeLeaders, ...momentumLeaders, ...recentlyListed]) selected.set(t.symbol, t);
-    const universe = [...selected.values()].sort((a, b) => {
-      const rankA = Math.log10(Math.max(1, number(a.quoteVolume))) * 2 + Math.max(0, number(a.priceChangePercent)) * 0.12;
-      const rankB = Math.log10(Math.max(1, number(b.quoteVolume))) * 2 + Math.max(0, number(b.priceChangePercent)) * 0.12;
-      return rankB - rankA;
-    }).slice(0, 320);
+    // Keep the 40 deepest markets in every pass; rotate the remaining slots.
+    const valid = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && number(t.quoteVolume) >= 100_000);
+    const core = [...valid].sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 40);
+    const coreSymbols = new Set(core.map(t => t.symbol));
+    const rotating = valid.filter(t => !coreSymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
+    const rotationSize = 280;
+    const rotationWindowMs = Number(new URL(request?.url ?? "https://internal/api/coins").searchParams.get("rotationWindowMs") ?? 180000);
+    const rotationSlot = Math.floor(Date.now() / Math.max(180000, Number.isFinite(rotationWindowMs) ? rotationWindowMs : 180000));
+    const rotationOffset = rotating.length ? (rotationSlot * rotationSize) % rotating.length : 0;
+    const rotatingSlice = Array.from({ length: Math.min(rotationSize, rotating.length) }, (_, i) => rotating[(rotationOffset + i) % rotating.length]);
+    const universe = [...core, ...rotatingSlice];
+    const eligibleMarketCount = valid.length;
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
     let processedCount = 0;
     const raw = await pool(universe, 8, async ticker => {
@@ -205,7 +203,7 @@ export async function GET() {
       const tradeMetrics = { largeTradeCount: 0, largeTradeVolumeRatio: 0, largeBuyShare: 0 };
       const compression1h = rangeCompression(h1), compression4h = rangeCompression(h4);
       const change1m = returnPct(m1, 1), change5m = returnPct(m5, 1);
-      const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1), change3h = returnPct(h1, 3);
+      const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1), change3h = returnPct(h1, 3), change6h = returnPct(h1, 6);
       const takerBuyRatio = aggregateBuyRatio(m5), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
       const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0 ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
@@ -219,13 +217,14 @@ export async function GET() {
       const sustainedRise = change3h >= 1.2 && change1h > 0.25 && sustainedVolumeRatio >= 1.15;
       const smoothTrend = change3h >= 0.8 && change1h > 0.15 && takerBuyRatio >= 0.5;
       const steadyRise = change3h >= 0.5 && change1h > 0.1 && change15m > 0.05;
+      const multiHourTrend = (change6h >= 0.8 && change3h >= 0.35 && change1h > 0 && change15m > -0.25) || (change3h >= 0.35 && change1h > 0.1 && change15m > -0.1 && takerBuyRatio >= 0.48);
       const largeBuyActivity = false;
       const compressionSetup = compression1h <= 0.5 && compression4h <= 0.5;
       const earlyAcceleration = change1h >= 0.7 && change15m > 0.1 && (v5 >= 1.15 || takerBuyRatio >= 0.53);
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
-        sustainedRise || smoothTrend || steadyRise || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
+        sustainedRise || smoothTrend || steadyRise || multiHourTrend || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
-      return { ticker, symbol, price, funding, oiChange1h, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly };
+      return { ticker, symbol, price, funding, oiChange1h, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly, multiHourTrend };
     });
     const marketRows = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     const tradePriority = (item: (typeof marketRows)[number]) =>
@@ -278,6 +277,7 @@ export async function GET() {
       if (absorption) signals.push("Объём и покупки высокие, но цена почти не растёт; OI не подтверждает приток новых позиций. Возможное поглощение покупок — наблюдать, не входить без реакции цены.");
       if (item.funding !== null && item.funding >= 0.0003) signals.push(`Funding повышен: ${round(item.funding * 100, 4)}% — это снижает привлекательность нового LONG-входа`);
       if (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05) signals.push(`Устойчивый восходящий разгон: +${round(item.change3h)}% за 3ч, +${round(item.change1h)}% за 1ч`);
+      if (item.multiHourTrend) signals.push(`Плавный многчасовой рост: +${round(item.change6h)}% за 6ч, +${round(item.change3h)}% за 3ч — ранний критерий`);
       if (item.social.profiles || item.social.boosts || item.social.takeovers) signals.push(`Социальный след DEX: профили ${item.social.profiles}, бусты ${item.social.boosts}, community takeover ${item.social.takeovers}`);
       if (item.nearResistance) signals.push("Цена поджимается к верхней границе диапазона");
       if (item.breakout) signals.push("Цена выше локального максимума 5m");
@@ -292,20 +292,20 @@ export async function GET() {
       const socialScore = item.social.score;
       const largeTradeScore = item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 ? Math.min(12, item.largeTradeCount * 1.5 + item.largeTradeVolumeRatio * 20) : 0;
       const compressionScore = item.compression1h <= 0.5 && item.compression4h <= 0.5 ? 7 : 0;
-      const trendScore = Math.min(8, Math.max(0, item.change3h * 1.1 + item.change1h * 1.5));
+      const trendScore = Math.min(8, Math.max(0, item.change3h * 1.1 + item.change1h * 1.5 + (item.multiHourTrend ? 2 : 0)));
       const timeframeScore = (item.change1h > 0 ? 1 : 0) + (item.change15m > 0 ? 1 : 0) + (item.change5m > 0 ? 1 : 0) + (item.change1m > 0 ? 1 : 0);
       const baseScore = Math.round(volumeScore + sustainedScore + oiScore + buyerScore + momentumScore + structureScore + socialScore + largeTradeScore + compressionScore + trendScore + timeframeScore);
       const fundingPenalty = item.funding === null ? 0 : item.funding >= 0.0005 ? 10 : item.funding >= 0.0003 ? 5 : 0;
       const extended = item.change5m >= 2.2 || item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
       const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
-      const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && ((item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
+      const prePump = !extended && (item.multiHourTrend || item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && (item.multiHourTrend || (item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
       const stage: Candidate["stage"] = bearish ? "bearish" : pullback ? "pullback" : extended ? "extended" : absorption ? "absorption" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
       const stagePenalty = stage === "extended" ? 24 : stage === "bearish" ? 28 : stage === "pullback" ? 10 : stage === "absorption" ? 5 : stage === "impulse" ? 5 : 0;
       const score = Math.max(0, Math.min(100, baseScore - fundingPenalty - stagePenalty));
       const structure = absorption ? "Объём есть, цена не реагирует" : item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : item.compression1h <= 0.5 && item.compression4h <= 0.5 ? "Сжатие перед возможным движением" : "Ранняя аномалия";
       const stop = Math.min(item.price * 0.99, item.support > 0 && item.support < item.price ? item.support * 0.997 : item.price * 0.99);
       return {
-        symbol: item.symbol, price: item.price, change24h: number(item.ticker.priceChangePercent), change3h: round(item.change3h),
+        symbol: item.symbol, price: item.price, change24h: number(item.ticker.priceChangePercent), change3h: round(item.change3h), change6h: round(item.change6h),
         quoteVolume24h: number(item.ticker.quoteVolume), volumeRatio1m: round(item.v1, 2), volumeRatio5m: round(item.v5, 2),
         volumeRatio15m: round(item.v15, 2), sustainedVolumeRatio: round(item.sustainedVolumeRatio, 2),
         largeTradeCount: item.largeTradeCount, largeTradeVolumeRatio: round(item.largeTradeVolumeRatio, 3), largeBuyShare: round(item.largeBuyShare, 3), largeTradeSampled: item.largeTradeSampled, compression1h: round(item.compression1h, 2), compression4h: round(item.compression4h, 2),
@@ -338,7 +338,7 @@ export async function GET() {
       .sort((a, b) => b.score - a.score).slice(0, 70);
     return NextResponse.json({
       checkedAt, source: "Binance USDⓈ-M Futures + free DexScreener discovery feeds",
-      universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
+      universeSize: universe.length, eligibleMarketCount, rotationOffset, scannedCount: processedCount, requestedCount: universe.length,
       totalCandidateCount: candidates.length, hiddenCandidateCount: Math.max(0, candidates.length - selectedCandidates.length),
       unavailableCount: Math.max(0, universe.length - processedCount), candidates: selectedCandidates,
       baselineSamples: withOi.map(item => ({ symbol: item.symbol, price: item.price, volume1m: round(item.v1, 3), volume5m: round(item.v5, 3), volume15m: round(item.v15, 3), sustainedVolume: round(item.sustainedVolumeRatio, 3), oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h, 3), takerBuyRatio: round(item.takerBuyRatio, 4), change1h: round(item.change1h, 3), socialScore: item.social.score, largeBuyShare: item.largeTradeSampled ? round(item.largeBuyShare, 3) : null })),
@@ -346,10 +346,10 @@ export async function GET() {
       limitations: [
         "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
         "Крупные сделки проверяются только у 20 наиболее интересных рынков и ещё 10 рынков из вращающейся выборки за проход. Это последние 100 aggTrades на монету, а не полная лента и не 7-дневная база; у остальных монет в этой проверке нет среза.",
-        "Сканируется расширенный динамический список: лидеры оборота, положительной динамики и недавно добавленные фьючерсные контракты. Это шире прежних 120 монет, но не абсолютно все контракты.",
+        "Ротационная выборка: 40 самых ликвидных рынков в каждом проходе плюс до 280 остальных контрактов по кругу. Порог ликвидности — $100 000 оборота за 24ч.",
         "Сравнение объёма использует медиану предыдущих свечей той же монеты. Дополнительно измеряются устойчивый разгон, диапазонная компрессия 1H/4H и доля крупных сделок в последней выборке aggTrades.",
         "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель остаётся недоступным.",
-        "Текущий список и карточки обновляются раз в 3 минуты только пока страница открыта. Серверная личная база каждой монеты пополняется Vercel Schedules каждые 15 минут независимо от браузера.",
+        "Текущий список и карточки обновляются раз в 3 минуты только пока страница открыта. Серверная фоновая выборка пополняет историю независимо от открытого браузера.",
         "Стоп и цель +1% — ценовые ориентиры, не расчёт размера позиции, комиссий или риска капитала. Сканер не является торговым сигналом."
       ],
     }, { headers: { "Cache-Control": "no-store, max-age=0" } });
