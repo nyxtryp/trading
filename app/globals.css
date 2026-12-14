@@ -160,7 +160,7 @@ tr.day-future{color:#8290a5}
 .pipeline-heading-right i{display:none;font-style:normal;color:#9bc0ff;font-size:17px}
 .pipeline-more{display:block;width:100%;margin-top:4px;padding:10px;background:#17263d;border:1px solid #30415b;color:#bcd3f6;font-size:11px}
 .pipeline-empty{padding:12px;color:var(--muted);font-size:11px}
-@media(max-width:850px){
+@media(max-width:1050px){
   .pipeline-column:not([data-open="true"]) .coin-results{display:none}
   .pipeline-heading{min-height:0;padding:9px 5px}
   .pipeline-heading-right i{display:block}
