@@ -180,20 +180,25 @@ export async function GET() {
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => [s.symbol, s]));
     const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT", "USDEUSDT", "USDSUSDT", "USTCUSDT"]);
-    const valid = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && number(t.quoteVolume) >= 200_000);
-    const volumeLeaders = [...valid].sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 200);
-    const momentumLeaders = [...valid].sort((a, b) => number(b.priceChangePercent) - number(a.priceChangePercent)).slice(0, 110);
+    const valid = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && number(t.quoteVolume) >= 100_000);
+    const volumeLeaders = [...valid].sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 160);
+    const momentumLeaders = [...valid].sort((a, b) => number(b.priceChangePercent) - number(a.priceChangePercent)).slice(0, 70);
     const recentlyListed = [...valid].filter(t => {
       const onboard = allowed.get(t.symbol)?.onboardDate ?? 0;
       return onboard > 0 && Date.now() - onboard < 45 * 86400000;
-    }).sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 80);
+    }).sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 40);
+    const prioritySymbols = new Set([...volumeLeaders, ...momentumLeaders, ...recentlyListed].map(t => t.symbol));
+    const rotationPool = valid.filter(t => !prioritySymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
+    const rotationSize = Math.min(50, rotationPool.length);
+    const rotationStart = rotationPool.length ? (Math.floor(Date.now() / 180000) * 20) % rotationPool.length : 0;
+    const rotatingMarkets = Array.from({ length: rotationSize }, (_, i) => rotationPool[(rotationStart + i) % rotationPool.length]);
     const selected = new Map<string, Ticker>();
-    for (const t of [...volumeLeaders, ...momentumLeaders, ...recentlyListed]) selected.set(t.symbol, t);
+    for (const t of [...volumeLeaders, ...momentumLeaders, ...recentlyListed, ...rotatingMarkets]) selected.set(t.symbol, t);
     const universe = [...selected.values()].sort((a, b) => {
       const rankA = Math.log10(Math.max(1, number(a.quoteVolume))) * 2 + Math.max(0, number(a.priceChangePercent)) * 0.12;
       const rankB = Math.log10(Math.max(1, number(b.quoteVolume))) * 2 + Math.max(0, number(b.priceChangePercent)) * 0.12;
       return rankB - rankA;
-    }).slice(0, 320);
+    });
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
     let processedCount = 0;
     const raw = await pool(universe, 8, async ticker => {
