@@ -134,3 +134,16 @@ tr.day-future{color:#8290a5}
 /* Five compact indicators on pump-watch cards */
 .coin-quick-stats{grid-template-columns:repeat(5,minmax(0,1fr))}
 @media(max-width:600px){.coin-quick-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+
+/* Three-stage scanner pipeline */
+.pipeline-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}
+.pipeline-column{min-width:0;background:#0b1220;border:1px solid var(--line);border-radius:14px;padding:10px}
+.pipeline-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;min-height:66px;padding:5px 3px 11px}
+.pipeline-heading h3{font-size:14px;margin:0;color:#eaf2ff}
+.pipeline-heading p{font-size:10px;line-height:1.4;margin:5px 0 0;color:var(--muted)}
+.pipeline-heading>b{display:grid;place-items:center;min-width:25px;height:25px;padding:0 6px;border-radius:8px;background:#1a2b42;color:#bcd3f6;font-size:11px}
+.pipeline-column .coin-results{display:grid;grid-template-columns:minmax(0,1fr);gap:9px}
+.pipeline-column .coin-card{padding:10px}
+@media(max-width:1050px){.pipeline-grid{grid-template-columns:1fr}.pipeline-heading{min-height:0}.pipeline-column .coin-results{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.pipeline-column .coin-results{grid-template-columns:minmax(0,1fr)}}
