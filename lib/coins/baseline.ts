@@ -282,12 +282,13 @@ for i = 1, count do
   local raw = redis.call("HGET", latestKey, symbol)
   local old = raw and cjson.decode(raw) or nil
   local firstSeen = now
-  local shouldLog = true
-  if old and tonumber(old.lastSeenMs or 0) >= now - 1800000 then
-    firstSeen = tonumber(old.firstSeenMs or now)
-    local scoreDelta = math.abs(tonumber(incoming.score or 0) - tonumber(old.score or 0))
-    shouldLog = old.stage ~= incoming.stage or scoreDelta >= 8 or tonumber(old.lastEventMs or 0) <= now - 900000
-  end
+  local sameEpisode = old and tonumber(old.lastSeenMs or 0) >= now - 1800000
+  if sameEpisode then firstSeen = tonumber(old.firstSeenMs or now) end
+  local scoreDelta = old and math.abs(tonumber(incoming.score or 0) - tonumber(old.score or 0)) or 0
+  local oldPrice = old and tonumber(old.price or 0) or 0
+  local newPrice = tonumber(incoming.price or 0)
+  local priceDeltaPct = oldPrice > 0 and math.abs(newPrice / oldPrice - 1) * 100 or 0
+  local shouldLog = not sameEpisode or old.stage ~= incoming.stage or scoreDelta >= 8 or priceDeltaPct >= 1
   incoming.firstSeenMs = firstSeen
   incoming.lastSeenMs = now
   incoming.lastEventMs = (shouldLog and now or (old and tonumber(old.lastEventMs or now) or now))
@@ -305,7 +306,6 @@ for i = 1, count do
 end
 redis.call("EXPIRE", latestKey, ttl)
 redis.call("EXPIRE", eventsKey, ttl)
-redis.call("ZREMRANGEBYRANK", eventsKey, 0, -5001)
 return written
 `;
 
