@@ -205,3 +205,39 @@ footer{padding:18px 0 5px;text-align:center;font-size:9px;color:#657b98}
   .shell{padding:70px 14px 35px}
 }
 @media(max-width:520px){.shell{padding:67px 10px 28px}}
+
+
+/* Shared horizontal module bar */
+.workspace-menu-wrap{display:none!important}
+.module-header{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:22px;min-height:70px;padding:0 clamp(16px,3vw,42px);border-bottom:1px solid var(--line-soft);background:rgba(8,14,24,.94);backdrop-filter:blur(18px)}
+.module-brand{display:flex;align-items:center;gap:10px;flex:0 0 auto;text-decoration:none}
+.module-brand-mark{display:grid;place-items:center;width:34px;height:34px;border:1px solid rgba(130,173,243,.34);border-radius:9px;background:linear-gradient(145deg,#1d3b63,#12243b);color:#c4dcff;font:800 17px Manrope;box-shadow:0 6px 18px #0004}
+.module-brand-name{display:flex;flex-direction:column;gap:3px;color:#eaf2ff;font:800 11px Manrope;letter-spacing:.13em}
+.module-brand-name small{color:#7286a2;font:600 7px 'DM Sans',sans-serif;letter-spacing:.17em}
+.module-divider{width:1px;height:30px;background:var(--line)}
+.module-nav{display:flex;align-items:center;gap:7px;min-width:0}
+.module-nav-label{margin-right:5px;color:#7187a5;font-size:8px;font-weight:800;letter-spacing:.16em;white-space:nowrap}
+.module-tab{display:inline-flex;align-items:center;gap:9px;min-height:39px;padding:0 14px;border:1px solid transparent;border-radius:8px;text-decoration:none;color:#9eafc5;font-size:11px;font-weight:650;white-space:nowrap;transition:background .16s,border-color .16s,color .16s}
+.module-tab:hover{background:#142238;border-color:#263e5c;color:#fff}
+.module-tab.active{background:linear-gradient(110deg,rgba(52,102,168,.28),rgba(22,42,67,.62));border-color:rgba(130,173,243,.3);color:#f1f6ff;box-shadow:inset 0 -2px #83b1f8}
+.module-tab-icon{display:grid;place-items:center;width:22px;height:22px;border-radius:6px;background:#17283f;color:#a8c9f8;font-size:14px}
+.shell{padding-top:27px}
+@media(max-width:760px){
+  .module-header{position:sticky;top:0;min-height:61px;gap:13px;padding:0 12px}
+  .module-brand-mark{width:30px;height:30px;font-size:15px}
+  .module-brand-name{font-size:10px}
+  .module-divider{height:26px}
+  .module-nav{gap:5px;overflow-x:auto;scrollbar-width:none}
+  .module-nav::-webkit-scrollbar{display:none}
+  .module-nav-label{display:none}
+  .module-tab{min-height:35px;padding:0 10px;font-size:10px;gap:6px}
+  .module-tab-icon{width:19px;height:19px;font-size:12px}
+  .shell{padding:20px 14px 35px}
+}
+@media(max-width:520px){
+  .module-header{gap:9px;padding:0 9px}
+  .module-brand-name{display:none}
+  .module-divider{margin-left:1px}
+  .module-tab{padding:0 9px;font-size:9px}
+  .shell{padding:17px 10px 28px}
+}
