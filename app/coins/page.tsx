@@ -13,8 +13,7 @@ type Candidate = {
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number; social: SocialSignal;
 };
-type BaselineSample = { symbol: string; price: number; volume1m: number; volume5m: number; volume15m: number; sustainedVolume: number; oiChange1h: number | null; takerBuyRatio: number; change1h: number; socialScore: number; largeBuyShare: number | null };
-type BaselineStats = { count: number; score: number; relativeVolume1m: number | null; relativeVolume5m: number | null; relativeVolume15m: number | null; signals: string[] };
+type BaselineSample = { symbol: string; volume1m: number; volume5m: number; volume15m: number; sustainedVolume: number; oiChange1h: number | null; takerBuyRatio: number; change1h: number };
 type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type DetectionEvent = { symbol: string; checkedAt: string; price: number; score: number; stage: string; pipelineStage: "watch" | "building" | "confirmed-long"; change1m: number; change5m: number; change15m: number; change1h: number; volumeRatio1m: number; volumeRatio5m: number; sustainedVolumeRatio: number; oiChange1h: number | null; takerBuyRatio: number };
@@ -47,8 +46,6 @@ export default function CoinSearchPage() {
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
   const detectionsRef = useRef<SavedCandidate[]>([]);
   const scanBusy = useRef(false);
-  const baselineStatsRef = useRef<Record<string, BaselineStats>>({});
-  const baselineFetchedAt = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -96,25 +93,7 @@ export default function CoinSearchPage() {
       const data = await response.json() as ScanResult;
       if (!response.ok) throw new Error(data.error || "Не удалось выполнить поиск");
       setLastRun(data.checkedAt);
-      if (Date.now() - baselineFetchedAt.current >= BASELINE_INTERVAL) {
-        try {
-          const baselineResponse = await fetch("/api/coins/baseline", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ checkedAt: data.checkedAt, samples: data.baselineSamples ?? [] }),
-            cache: "no-store",
-          });
-          if (baselineResponse.ok) {
-            const baselineData = await baselineResponse.json() as { stats?: Record<string, BaselineStats> };
-            baselineStatsRef.current = baselineData.stats ?? {};
-            baselineFetchedAt.current = Date.now();
-          }
-        } catch { /* the live scan remains available if baseline storage is temporarily unavailable */ }
-      }
-      const currentCandidates = data.candidates.map(candidate => {
-        const stats = baselineStatsRef.current[candidate.symbol];
-        return stats ? { ...candidate, score: Math.min(100, candidate.score + stats.score), personalBaselineScore: stats.score, baselineSamples: stats.count, relativeVolume1m: stats.relativeVolume1m, relativeVolume5m: stats.relativeVolume5m, relativeVolume15m: stats.relativeVolume15m, baselineSignals: stats.signals } : candidate;
-      });
+      const currentCandidates = data.candidates;
       const previous = new Map(detectionsRef.current.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
       for (const candidate of currentCandidates) {
         const old = previous.get(candidate.symbol);
@@ -125,7 +104,7 @@ export default function CoinSearchPage() {
       detectionsRef.current = merged;
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
-      setResult({ ...data, currentCandidateCount: currentCandidates.length, candidates: merged, limitations: [...data.limitations, "Личная 7-дневная норма хранится на сервере в Upstash Redis и собирается Vercel Schedules каждые 15 минут независимо от открытого браузера. Персональный бонус применяется после 24 замеров (около 6 часов)."] });
+      setResult({ ...data, currentCandidateCount: currentCandidates.length, candidates: merged, limitations: [...data.limitations, "Личная 7-дневная норма рассчитывается на сервере по истории Upstash Redis и обновляется при сканировании; фоновой сборщик также работает по расписанию."] });
       const item: HistoryItem = { id: data.checkedAt, checkedAt: data.checkedAt, count: data.candidates.length, top: data.candidates.slice(0, 5).map(x => x.symbol) };
       setHistory(current => {
         const next = [item, ...current.filter(x => x.id !== item.id)].slice(0, 20);
