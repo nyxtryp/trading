@@ -14,7 +14,7 @@ type Candidate = {
 };
 type BaselineSample = { symbol: string; price: number; volume1m: number; volume5m: number; volume15m: number; sustainedVolume: number; oiChange1h: number | null; takerBuyRatio: number; change1h: number; socialScore: number; largeBuyShare: number | null };
 type BaselineStats = { count: number; score: number; relativeVolume1m: number | null; relativeVolume5m: number | null; relativeVolume15m: number | null; signals: string[] };
-type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; limitations: string[]; error?: string; socialFeedCount?: number };
+type ScanResult = { checkedAt: string; source: string; universeSize: number; eligibleMarketCount?: number; rotationOffset?: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type ServerEvent = { symbol: string; price: number; score: number; stage: Candidate["stage"]; firstSeenAt: string; lastSeenAt: string; eventAt: string; signals: string[] };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
