@@ -164,7 +164,17 @@ export default function CoinSearchPage() {
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю ротационную выборку активных рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
     {result && !loading && <>
       <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. В текущем проходе: {result.currentCandidateCount ?? result.candidates.length}. Всего аномалий: {result.totalCandidateCount ?? result.candidates.length}; показано с историей: {result.candidates.length}; скрыто из-за лимита: {result.hiddenCandidateCount ?? 0}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
-      {serverEvents.length > 0 && <section className="panel scan-history"><div className="section-head"><div><div className="eyebrow">СЕРВЕРНЫЙ ЖУРНАЛ · 35 ДНЕЙ</div><h2>Первые обнаружения</h2></div><span>{serverEvents.length} событий</span></div>{serverEvents.slice(0, 8).map(event => <div className="history-row" key={event.symbol + "-" + event.eventAt}><b>{event.symbol.replace("USDT", "")}</b><span>{stageLabel(event.stage)}</span><span>первое: {ageLabel(event.firstSeenAt)} назад</span><span>{event.score}/100</span></div>)}</section>}
+      <section className="panel scanner-journal">
+        <div className="scanner-journal-head">
+          <div><div className="eyebrow">ИСТОРИЯ ОБНАРУЖЕНИЙ · ХРАНЕНИЕ 35 ДНЕЙ</div><h2>Что сканер заметил первым</h2><p>Показываем новые обнаружения и существенные изменения, а не каждое повторное сканирование.</p></div>
+          <div className="journal-count"><b>{serverEvents.length}</b><span>последних событий</span></div>
+        </div>
+        {serverEvents.length > 0 ? <div className="scanner-journal-list">{serverEvents.slice(0, 6).map(event => <div className="scanner-journal-item" key={event.symbol + "-" + event.eventAt}>
+          <div className="journal-coin"><b>{event.symbol.replace("USDT", "")}</b><span>{event.score}/100</span></div>
+          <div className="journal-stage">{stageLabel(event.stage)}</div>
+          <div className="journal-time">впервые {ageLabel(event.firstSeenAt)} назад · событие {ageLabel(event.eventAt)} назад</div>
+        </div>)}</div> : <div className="journal-empty">Пока нет записанных обнаружений. Журнал заполнится после следующих серверных циклов.</div>}
+      </section>
       {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Автопоиск продолжится через три минуты. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
           const saved = coin as SavedCandidate;
