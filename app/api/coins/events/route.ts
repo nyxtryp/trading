@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getScannerEvents } from "@/lib/coins/baseline";
+import { getScannerEvents, saveScannerEvents, type ScannerEventInput } from "@/lib/coins/baseline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,5 +15,16 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Scanner history failed" }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json() as { checkedAt?: string; events?: ScannerEventInput[] };
+    if (!body.checkedAt || !Array.isArray(body.events) || body.events.length > 100) return NextResponse.json({ error: "Invalid scanner event batch" }, { status: 400 });
+    const saved = await saveScannerEvents(body.events, body.checkedAt);
+    return NextResponse.json({ ok: true, ...saved }, { headers: { "Cache-Control": "no-store, max-age=0" } });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Scanner history save failed" }, { status: 500 });
   }
 }
