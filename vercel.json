@@ -4,7 +4,7 @@
   ],
   "schedules": {
     "coin-baseline-collector": {
-      "schedule": "*/3 * * * *",
+      "schedule": "*/15 * * * *",
       "path": "/api/coins/collect",
       "requestMethod": "POST",
       "timezone": "UTC"
