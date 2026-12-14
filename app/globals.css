@@ -434,3 +434,69 @@ footer{color:#718379}
 body{font-family:'DM Sans',sans-serif;font-size:13px;letter-spacing:0}
 h1,h2,h3,.metric strong,.today-numbers strong,.start-grid strong,
 .module-brand-name{font-family:'Plus Jakarta Sans',Manrope,sans-serif}
+
+
+/* Final scanner header correction: columns stay visually open; headings centered */
+.pipeline-column{
+  padding:0!important;
+  border:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+}
+.pipeline-heading{
+  position:relative;
+  display:flex!important;
+  flex-direction:column!important;
+  align-items:center!important;
+  justify-content:center!important;
+  gap:5px!important;
+  min-height:76px!important;
+  margin:0 0 12px!important;
+  padding:8px 34px 12px!important;
+  border:0!important;
+  border-bottom:1px solid rgba(181,190,183,.16)!important;
+  background:transparent!important;
+  text-align:center!important;
+}
+.pipeline-heading h3,
+.pipeline-heading p{
+  width:100%;
+  margin:0!important;
+  text-align:center!important;
+}
+.pipeline-heading>b{
+  position:absolute!important;
+  top:50%!important;
+  right:2px!important;
+  transform:translateY(-50%)!important;
+}
+/* Keep the brand graphite-first, with restrained warm-metal accents */
+:root{--blue:#c9b18a}
+.module-brand-mark{
+  border-color:rgba(201,177,138,.38)!important;
+  background:linear-gradient(145deg,#443a2b,#25221b)!important;
+  color:#ead9b9!important;
+}
+.module-tab.active{
+  background:rgba(201,177,138,.09)!important;
+  border-color:rgba(201,177,138,.28)!important;
+  color:#eadfc9!important;
+  box-shadow:inset 0 -2px #c9b18a!important;
+}
+button,.primary{
+  border-color:rgba(201,177,138,.32)!important;
+  background:linear-gradient(135deg,#806b49,#5d4d35)!important;
+  color:#fff8eb!important;
+}
+button:hover:not(:disabled),.primary:hover:not(:disabled){
+  box-shadow:0 7px 20px rgba(139,112,68,.18)!important;
+}
+.eyebrow,.workspace-kicker{color:#c9b18a!important}
+.coin-details-toggle,.coin-card-bottom a{color:#c9bda5!important}
+.result-count{border-color:rgba(201,177,138,.22)!important}
+.result-count b{color:#e4d1aa!important}
+@media(max-width:760px){
+  .pipeline-column{padding:0!important}
+  .pipeline-heading{min-height:70px!important}
+}
