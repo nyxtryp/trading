@@ -255,3 +255,71 @@ export async function getBaselineSummary() {
     newestSampleAt: summary.newestSampleAt == null ? null : new Date(Number(summary.newestSampleAt)).toISOString(),
   } : { symbols: 0, samples: 0, readySymbols: 0, minSamplesPerSymbol: 0, maxSamplesPerSymbol: 0, oldestSampleAt: null, newestSampleAt: null };
 }
+
+
+export type DetectionEvent = {
+  symbol: string;
+  checkedAt: string;
+  price: number;
+  score: number;
+  stage: string;
+  pipelineStage: "watch" | "building" | "confirmed-long";
+  change1m: number;
+  change5m: number;
+  change15m: number;
+  change1h: number;
+  volumeRatio1m: number;
+  volumeRatio5m: number;
+  sustainedVolumeRatio: number;
+  oiChange1h: number | null;
+  takerBuyRatio: number;
+};
+
+const EVENTS_KEY = "coins:detection-events:v1";
+const EVENT_TTL_SECONDS = 8 * 24 * 60 * 60;
+const SAVE_EVENTS_SCRIPT = `
+local key = KEYS[1]
+local timestamp = tonumber(ARGV[1])
+local cutoff = tonumber(ARGV[2])
+local ttl = tonumber(ARGV[3])
+local count = tonumber(ARGV[4])
+local pos = 5
+for i = 1, count do
+  redis.call("ZADD", key, timestamp + i / 1000000, ARGV[pos])
+  pos = pos + 1
+end
+redis.call("ZREMRANGEBYSCORE", key, "-inf", cutoff)
+local total = redis.call("ZCARD", key)
+if total > 20000 then
+  redis.call("ZREMRANGEBYRANK", key, 0, total - 20000 - 1)
+end
+redis.call("EXPIRE", key, ttl)
+return count
+`;
+
+export async function saveDetectionEvents(events: DetectionEvent[], checkedAt: string) {
+  const timestamp = Date.parse(checkedAt);
+  if (!Number.isFinite(timestamp)) throw new Error("Invalid detection event timestamp");
+  const valid = events.filter(event => /^[A-Z0-9]{2,30}USDT$/.test(event.symbol));
+  if (!valid.length) return { saved: 0 };
+  const args: (string | number)[] = [timestamp, timestamp - 7 * 24 * 60 * 60 * 1000, EVENT_TTL_SECONDS, valid.length];
+  for (const event of valid) args.push(JSON.stringify({ ...event, checkedAt }));
+  const saved = await redis.eval(SAVE_EVENTS_SCRIPT, [EVENTS_KEY], args);
+  return { saved: Number(saved) || valid.length };
+}
+
+export async function getRecentDetectionEvents(limit = 100): Promise<DetectionEvent[]> {
+  const safeLimit = Math.max(1, Math.min(300, Math.floor(limit)));
+  const script = `
+    local rows = redis.call("ZREVRANGE", KEYS[1], 0, tonumber(ARGV[1]) - 1)
+    return rows
+  `;
+  const raw: unknown = await redis.eval(script, [EVENTS_KEY], [safeLimit]);
+  const rows = decodeRedisResult<unknown[]>(raw) ?? [];
+  return rows.flatMap(row => {
+    try {
+      const parsed = typeof row === "string" ? JSON.parse(row) : row;
+      return parsed && typeof parsed === "object" ? [parsed as DetectionEvent] : [];
+    } catch { return []; }
+  });
+}
