@@ -348,19 +348,16 @@ export async function GET() {
     });
     await saveBaselineSamples(baselineSamples, checkedAt).catch(error => console.error("Baseline sample save failed", error));
     candidates.sort((a, b) => b.score - a.score);
-    const buckets = {
-      early: candidates.filter(x => x.stage === "early").slice(0, 25),
-      prePump: candidates.filter(x => x.stage === "pre-pump").slice(0, 15),
-      impulse: candidates.filter(x => x.stage === "impulse").slice(0, 6),
-      pullback: candidates.filter(x => x.stage === "pullback").slice(0, 20),
-      extended: candidates.filter(x => x.stage === "extended").slice(0, 6),
-      bearish: candidates.filter(x => x.stage === "bearish").slice(0, 4),
-      absorption: candidates.filter(x => x.stage === "absorption").slice(0, 20),
-    };
-    const picked = new Set([...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.pullback, ...buckets.extended, ...buckets.bearish, ...buckets.absorption].map(x => x.symbol));
-    const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.absorption, ...buckets.pullback, ...buckets.impulse, ...buckets.extended, ...buckets.bearish,
-      ...candidates.filter(x => !picked.has(x.symbol)).slice(0, 15)]
-      .sort((a, b) => b.score - a.score).slice(0, 70);
+    const watchCandidates = candidates.filter(x => x.pipelineStage === "watch").slice(0, 30);
+    const buildingCandidates = candidates.filter(x => x.pipelineStage === "building").slice(0, 20);
+    const confirmedCandidates = candidates.filter(x => x.pipelineStage === "confirmed-long").slice(0, 10);
+    const picked = new Set([...watchCandidates, ...buildingCandidates, ...confirmedCandidates].map(x => x.symbol));
+    const selectedCandidates = [...watchCandidates, ...buildingCandidates, ...confirmedCandidates,
+      ...candidates.filter(x => !picked.has(x.symbol)).slice(0, 10)]
+      .sort((a, b) => {
+        const priority = (x: Candidate) => x.pipelineStage === "watch" ? 0 : x.pipelineStage === "building" ? 1 : 2;
+        return priority(a) - priority(b) || b.score - a.score;
+      }).slice(0, 70);
     const detectionEvents: DetectionEvent[] = selectedCandidates.map(item => ({ symbol: item.symbol, checkedAt, price: item.price, score: item.score, stage: item.stage, pipelineStage: item.pipelineStage, change1m: item.change1m, change5m: item.change5m, change15m: item.change15m, change1h: item.change1h, volumeRatio1m: item.volumeRatio1m, volumeRatio5m: item.volumeRatio5m, sustainedVolumeRatio: item.sustainedVolumeRatio, oiChange1h: item.oiChange1h, takerBuyRatio: item.takerBuyRatio }));
     await saveDetectionEvents(detectionEvents, checkedAt).catch(error => console.error("Detection event save failed", error));
     return NextResponse.json({
