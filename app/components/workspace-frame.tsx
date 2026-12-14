@@ -13,9 +13,7 @@ export default function WorkspaceFrame({ active, children }: { active: "plan" | 
           <span className="module-brand-mark">T</span>
           <span className="module-brand-name">TRADING<small>WORKSPACE</small></span>
         </a>
-        <span className="module-divider" />
         <nav className="module-nav" aria-label="Модули проекта">
-          <span className="module-nav-label">МОДУЛИ</span>
           {modules.map(module => (
             <a
               key={module.id}
