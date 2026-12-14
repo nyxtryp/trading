@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
 type Candidate = {
-  symbol: string; price: number; change24h: number; change3h: number; quoteVolume24h: number;
+  symbol: string; price: number; change24h: number; change3h: number; change6h: number; quoteVolume24h: number;
   volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number; sustainedVolumeRatio: number;
   largeTradeCount: number; largeTradeVolumeRatio: number; largeBuyShare: number; largeTradeSampled: boolean; compression1h: number; compression4h: number;
   oiChange1h: number | null; funding: number | null; takerBuyRatio: number;
@@ -16,6 +16,7 @@ type BaselineSample = { symbol: string; price: number; volume1m: number; volume5
 type BaselineStats = { count: number; score: number; relativeVolume1m: number | null; relativeVolume5m: number | null; relativeVolume15m: number | null; signals: string[] };
 type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
+type ServerEvent = { symbol: string; price: number; score: number; stage: Candidate["stage"]; firstSeenAt: string; lastSeenAt: string; eventAt: string; signals: string[] };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
 const HISTORY_KEY = "trading180-coin-scan-history";
@@ -38,6 +39,7 @@ export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [detections, setDetections] = useState<SavedCandidate[]>([]);
+  const [serverEvents, setServerEvents] = useState<ServerEvent[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
@@ -48,6 +50,7 @@ export default function CoinSearchPage() {
   const baselineFetchedAt = useRef(0);
 
   useEffect(() => {
+    void fetch("/api/coins/events?limit=80", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(data => { if (data?.events) setServerEvents(data.events as ServerEvent[]); }).catch(() => {});
     try {
       const saved = localStorage.getItem(HISTORY_KEY);
       if (saved) setHistory(JSON.parse(saved));
@@ -98,6 +101,25 @@ export default function CoinSearchPage() {
           }
         } catch { /* the live scan remains available if baseline storage is temporarily unavailable */ }
       }
+      try {
+        await fetch("/api/coins/events", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ checkedAt: data.checkedAt, events: data.candidates.map(candidate => ({
+            symbol: candidate.symbol, price: candidate.price, score: candidate.score, stage: candidate.stage,
+            signals: candidate.signals, change3h: candidate.change3h, change6h: candidate.change6h,
+            volumeRatio1m: candidate.volumeRatio1m, volumeRatio5m: candidate.volumeRatio5m,
+            volumeRatio15m: candidate.volumeRatio15m, sustainedVolumeRatio: candidate.sustainedVolumeRatio,
+            oiChange1h: candidate.oiChange1h, takerBuyRatio: candidate.takerBuyRatio, quoteVolume24h: candidate.quoteVolume24h,
+          })) }),
+          cache: "no-store",
+        });
+        const journalResponse = await fetch("/api/coins/events?limit=80", { cache: "no-store" });
+        if (journalResponse.ok) {
+          const journalData = await journalResponse.json() as { events?: ServerEvent[] };
+          setServerEvents(journalData.events ?? []);
+        }
+      } catch { /* local scan results remain available if the journal is temporarily unavailable */ }
       const currentCandidates = data.candidates.map(candidate => {
         const stats = baselineStatsRef.current[candidate.symbol];
         return stats ? { ...candidate, score: Math.min(100, candidate.score + stats.score), personalBaselineScore: stats.score, baselineSamples: stats.count, relativeVolume1m: stats.relativeVolume1m, relativeVolume5m: stats.relativeVolume5m, relativeVolume15m: stats.relativeVolume15m, baselineSignals: stats.signals } : candidate;
@@ -142,6 +164,7 @@ export default function CoinSearchPage() {
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю ротационную выборку активных рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
     {result && !loading && <>
       <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. В текущем проходе: {result.currentCandidateCount ?? result.candidates.length}. Всего аномалий: {result.totalCandidateCount ?? result.candidates.length}; показано с историей: {result.candidates.length}; скрыто из-за лимита: {result.hiddenCandidateCount ?? 0}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
+      {serverEvents.length > 0 && <section className="panel scan-history"><div className="section-head"><div><div className="eyebrow">СЕРВЕРНЫЙ ЖУРНАЛ · 35 ДНЕЙ</div><h2>Первые обнаружения</h2></div><span>{serverEvents.length} событий</span></div>{serverEvents.slice(0, 8).map(event => <div className="history-row" key={event.symbol + "-" + event.eventAt}><b>{event.symbol.replace("USDT", "")}</b><span>{stageLabel(event.stage)}</span><span>первое: {ageLabel(event.firstSeenAt)} назад</span><span>{event.score}/100</span></div>)}</section>}
       {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Автопоиск продолжится через три минуты. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
           const saved = coin as SavedCandidate;
