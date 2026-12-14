@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 :root{color-scheme:dark;--bg:#080d16;--panel:#101a29;--panel2:#0c1522;--line:#24364c;--line-soft:rgba(143,169,204,.13);--text:#edf3fc;--muted:#91a2b9;--blue:#82adf3;--green:#43d5a2;--red:#ff7887;--gold:#e5b96f;--shadow:0 18px 48px rgba(0,0,0,.24)}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
@@ -429,3 +429,8 @@ footer{color:#718379}
   .coin-intro h1{font-size:23px}
   .pipeline-heading h3{font-size:12px}
 }
+
+/* Typography refinement */
+body{font-family:'DM Sans',sans-serif;font-size:13px;letter-spacing:0}
+h1,h2,h3,.metric strong,.today-numbers strong,.start-grid strong,
+.module-brand-name{font-family:'Plus Jakarta Sans',Manrope,sans-serif}
