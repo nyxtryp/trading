@@ -20,7 +20,7 @@ tr.day-future{color:#8290a5}
 .top-actions{display:flex;align-items:center;gap:9px}
 
 .nav-link{color:#9bc0ff;text-decoration:none;font-size:12px;font-weight:700;padding:9px 12px;border:1px solid #30415b;border-radius:9px;white-space:nowrap}.nav-link:hover{background:#17263d}
-.coin-intro{margin-bottom:15px}.coin-intro h1{font-size:clamp(28px,4vw,38px)}/* One-click Binance Futures scanner */
+.coin-intro{margin-bottom:15px}.coin-intro h1{font-size:clamp(21px,2.4vw,27px);line-height:1.2;margin:9px 0}/* One-click Binance Futures scanner */
 .scanner-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:22px 0 18px}
 .scanner-summary>div{background:#0b1220;border:1px solid var(--line);border-radius:11px;padding:13px}
 .scanner-summary b{display:block;color:#eaf2ff;font-size:19px}
