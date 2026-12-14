@@ -17,6 +17,7 @@ type BaselineSample = { symbol: string; price: number; volume1m: number; volume5
 type BaselineStats = { count: number; score: number; relativeVolume1m: number | null; relativeVolume5m: number | null; relativeVolume15m: number | null; signals: string[] };
 type ScanResult = { checkedAt: string; source: string; universeSize: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
+type DetectionEvent = { symbol: string; checkedAt: string; price: number; score: number; stage: string; pipelineStage: "watch" | "building" | "confirmed-long"; change1m: number; change5m: number; change15m: number; change1h: number; volumeRatio1m: number; volumeRatio5m: number; sustainedVolumeRatio: number; oiChange1h: number | null; takerBuyRatio: number };
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
 const HISTORY_KEY = "trading180-coin-scan-history";
@@ -38,6 +39,7 @@ const isCurrentCandidate = (x: unknown): x is SavedCandidate => {
 export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [serverEvents, setServerEvents] = useState<DetectionEvent[]>([]);
   const [detections, setDetections] = useState<SavedCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -47,6 +49,14 @@ export default function CoinSearchPage() {
   const scanBusy = useRef(false);
   const baselineStatsRef = useRef<Record<string, BaselineStats>>({});
   const baselineFetchedAt = useRef(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/coins/events?limit=60", { cache: "no-store" }).then(response => response.ok ? response.json() : null).then(data => {
+      if (!cancelled && Array.isArray(data?.events)) setServerEvents(data.events as DetectionEvent[]);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     try {
@@ -168,7 +178,8 @@ export default function CoinSearchPage() {
         })}</div></section>)}</div>}
       <section className="panel scan-notes"><div className="eyebrow">ИСТОЧНИКИ И ОГРАНИЧЕНИЯ</div>{result.limitations.map((item, i) => <p key={i}>• {item}</p>)}<small>Источник: {result.source}. DEX tokens found: {result.socialFeedCount ?? 0}. Проверка: {new Date(result.checkedAt).toLocaleString("ru-RU")}.</small></section>
     </>}
-    {history.length > 0 && <section className="panel scan-history"><div className="section-head"><div><div className="eyebrow">ЛОКАЛЬНАЯ ИСТОРИЯ</div><h2>Последние проверки</h2></div><button className="history-clear" onClick={() => { setHistory([]); localStorage.removeItem(HISTORY_KEY); }}>Очистить</button></div>{history.map(item => <div className="history-row" key={item.id}><span>{new Date(item.checkedAt).toLocaleString("ru-RU")}</span><b>{item.count} найдено</b><span>{item.top.join(", ") || "Аномалий нет"}</span></div>)}</section>}
+    {serverEvents.length > 0 && <section className="panel scan-history"><div className="section-head"><div><div className="eyebrow">СЕРВЕРНЫЙ ЖУРНАЛ · REDIS</div><h2>История обнаружений</h2><p>Снимки с фонового сканирования; хранятся независимо от открытой страницы.</p></div><span className="pill">{serverEvents.length} событий</span></div>{serverEvents.slice(0, 40).map((event, index) => <div className="detection-event-row" key={`${event.symbol}-${event.checkedAt}-${index}`}><span>{new Date(event.checkedAt).toLocaleString("ru-RU")}</span><b>{event.symbol}</b><span>{event.pipelineStage === "confirmed-long" ? "LONG подтверждён" : event.pipelineStage === "building" ? "Формирование" : "Ранняя аномалия"}</span><span>${money(event.price)}</span><strong>{event.score}/100</strong></div>)}</section>}
+    {history.length > 0 && <section className="panel scan-history"><div className="section-head"><div><div className="eyebrow">ИСТОРИЯ БРАУЗЕРА</div><h2>Последние проверки вручную/онлайн</h2></div><button className="history-clear" onClick={() => { setHistory([]); localStorage.removeItem(HISTORY_KEY); }}>Очистить</button></div>{history.map(item => <div className="history-row" key={item.id}><span>{new Date(item.checkedAt).toLocaleString("ru-RU")}</span><b>{item.count} найдено</b><span>{item.top.join(", ") || "Аномалий нет"}</span></div>)}</section>}
     <footer>Binance Futures · Поиск ранних импульсов · LONG only · Автопроверка при открытой странице · серверная база 7 дней</footer>
   </main>;
 }
