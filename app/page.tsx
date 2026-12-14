@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import WorkspaceFrame from "./components/workspace-frame";
 
 type Trade = { id: string; traded_at: string; pnl: string; symbol?: string | null; note?: string | null };
 type PlanDay = { day: number; date: string; plannedClose: number; originalTargetProfit: number; adjustment: number; targetProfit: number; pnl: number; count: number; status?: "future" | "today" | "met" | "missed" | "covered" | "bank_closed"; uncovered?: number; closedFromBank?: boolean };
@@ -89,11 +90,11 @@ export default function Home() {
     });
   }, []);
 
-  if (loading) return <div className="app-frame"><aside className="workspace-rail"><a className="rail-brand" href="/"><span className="rail-mark">T</span><span>TRADING<small>CAPITAL WORKSPACE</small></span></a><div className="rail-label">РАБОЧЕЕ ПРОСТРАНСТВО</div><nav className="rail-nav"><a className={"rail-link active"} href="/"><span className="rail-icon">◫</span><span>Торговый план<small>Капитал и результаты</small></span></a><a className={"rail-link"} href="/coins"><span className="rail-icon">⌁</span><span>Сканер рынка<small>Ранние импульсы</small></span></a></nav><div className="rail-spacer"/><div className="rail-market"><span className="market-dot"/> BINANCE FUTURES<small>LONG ONLY · MARKET INTELLIGENCE</small></div><div className="rail-foot">TRADING 180<br/>Личная торговая система</div></aside><main className="shell"><div className="workspace-content"><div className="loading">Загружаю приложение…</div></div></main></div>;
-  if (data?.error === "BLOB_READ_WRITE_TOKEN_NOT_CONFIGURED") return <main className="shell"><header className="top"><div className="brand">TRADING <span>180 DAYS</span></div></header><section className="panel"><h1>База данных не подключена</h1><p>Приложение уже собрано. К приватному хранилищу Vercel Blob не подключена переменная BLOB_READ_WRITE_TOKEN. Проверь подключение хранилища в настройках проекта Vercel.</p></section></main>;
-  if (data?.error) return <main className="shell"><section className="panel"><h1>Ошибка</h1><p>{data.error}</p><button onClick={refresh}>Повторить</button></section></main>;
+  if (loading) return <WorkspaceFrame active="plan"><div className="loading">Загружаю приложение…</div></WorkspaceFrame>;
+  if (data?.error === "BLOB_READ_WRITE_TOKEN_NOT_CONFIGURED") return <WorkspaceFrame active="plan"><section className="panel"><h1>База данных не подключена</h1><p>Приложение уже собрано. К приватному хранилищу Vercel Blob не подключена переменная BLOB_READ_WRITE_TOKEN. Проверь подключение хранилища в настройках проекта Vercel.</p></section></WorkspaceFrame>;
+  if (data?.error) return <WorkspaceFrame active="plan"><section className="panel"><h1>Ошибка</h1><p>{data.error}</p><button onClick={refresh}>Повторить</button></section></WorkspaceFrame>;
 
-  return <main className="shell">
+  return <WorkspaceFrame active="plan">
     <header className="workspace-topbar"><div><div className="workspace-kicker">TRADING / CAPITAL</div><h1>Капитал и торговый план</h1><p>Контроль исполнения 180-дневной стратегии</p></div><div className="top-actions"><span className="top-chip">180 ДНЕЙ</span><span className="live"><i /> LIVE</span></div></header>
     {!data?.started ? <>
       <section className="hero panel"><div className="eyebrow">ГОТОВ К ЗАПУСКУ · 180 ДНЕЙ</div><h1>План роста капитала</h1><p>Стартовый капитал <b>$100</b>. Ежедневная цель <b>+3%</b> с капитализацией. Расписание ниже уже рассчитано на 180 дней и после запуска не будет пересчитываться.</p><div className="start-grid"><div><small>Стартовый капитал</small><strong>$100.00</strong></div><div><small>Ежедневный рост</small><strong>+3%</strong></div><div><small>Срок плана</small><strong>180 дней</strong></div></div><div className="launch-row"><div><b>План ещё не запущен</b><span>Дата старта закрепится только после нажатия кнопки.</span></div><button className="primary launch-button" onClick={startPlan} disabled={busy}>{busy ? "Запускаю…" : "Запустить план"}</button></div>{message && <p className="message">{message}</p>}</section>
@@ -117,5 +118,5 @@ export default function Home() {
       <section className="panel table-panel"><div className="section-head"><div><div className="eyebrow">ЖУРНАЛ</div><h2>Последние сделки</h2></div><span className="pill">{trades.length === 500 ? "Последние 500" : trades.length + " записей"}</span></div>{trades.length === 0 ? <p className="hint">Пока сделок нет. Добавь первую закрытую сделку выше.</p> : <div className="table-wrap"><table><thead><tr><th>Время</th><th>Монета</th><th>Результат</th><th>Комментарий</th></tr></thead><tbody>{trades.map(t => <tr key={t.id}><td>{new Date(t.traded_at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })}</td><td>{t.symbol || "—"}</td><td className={Number(t.pnl) >= 0 ? "positive" : "negative"}>{fmt(Number(t.pnl))}</td><td>{t.note || "—"}</td></tr>)}</tbody></table></div>}</section>
     </>}
     <footer>Trading 180 Days · расчёты по московскому времени · прибыль остаётся в капитале</footer>
-  </main>;
+  </WorkspaceFrame>;
 }
