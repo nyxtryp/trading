@@ -21,6 +21,15 @@ export type BaselineSample = {
   takerBuyRatio: number;
   change1h: number;
 };
+export type ScannerEventInput = {
+  symbol: string; price: number; score: number; stage: string; signals: string[];
+  change3h?: number; change6h?: number; volumeRatio1m?: number; volumeRatio5m?: number;
+  volumeRatio15m?: number; sustainedVolumeRatio?: number; oiChange1h?: number | null;
+  takerBuyRatio?: number; quoteVolume24h?: number;
+};
+export type ScannerEvent = ScannerEventInput & {
+  firstSeenAt: string; lastSeenAt: string; eventAt: string;
+};
 export type BaselineStats = {
   count: number;
   score: number;
@@ -254,4 +263,71 @@ export async function getBaselineSummary() {
     oldestSampleAt: summary.oldestSampleAt == null ? null : new Date(Number(summary.oldestSampleAt)).toISOString(),
     newestSampleAt: summary.newestSampleAt == null ? null : new Date(Number(summary.newestSampleAt)).toISOString(),
   } : { symbols: 0, samples: 0, readySymbols: 0, minSamplesPerSymbol: 0, maxSamplesPerSymbol: 0, oldestSampleAt: null, newestSampleAt: null };
+}
+
+const LATEST_KEY = "coins:scanner:latest:v1";
+const EVENTS_KEY = "coins:scanner:events:v1";
+const EVENT_TTL_SECONDS = 35 * 24 * 60 * 60;
+const SAVE_EVENTS_SCRIPT = `
+local latestKey = KEYS[1]
+local eventsKey = KEYS[2]
+local now = tonumber(ARGV[1])
+local ttl = tonumber(ARGV[2])
+local count = tonumber(ARGV[3])
+local pos = 4
+local written = 0
+for i = 1, count do
+  local symbol = ARGV[pos]
+  local incoming = cjson.decode(ARGV[pos + 1])
+  local raw = redis.call("HGET", latestKey, symbol)
+  local old = raw and cjson.decode(raw) or nil
+  local firstSeen = now
+  local shouldLog = true
+  if old and tonumber(old.lastSeenMs or 0) >= now - 1800000 then
+    firstSeen = tonumber(old.firstSeenMs or now)
+    local scoreDelta = math.abs(tonumber(incoming.score or 0) - tonumber(old.score or 0))
+    shouldLog = old.stage ~= incoming.stage or scoreDelta >= 8 or tonumber(old.lastEventMs or 0) <= now - 900000
+  end
+  incoming.firstSeenMs = firstSeen
+  incoming.lastSeenMs = now
+  incoming.lastEventMs = (shouldLog and now or (old and tonumber(old.lastEventMs or now) or now))
+  redis.call("HSET", latestKey, symbol, cjson.encode(incoming))
+  if shouldLog then
+    local event = {}
+    for k, v in pairs(incoming) do event[k] = v end
+    event.eventAt = now
+    event.firstSeenAt = firstSeen
+    event.lastSeenAt = now
+    redis.call("ZADD", eventsKey, now, cjson.encode(event))
+    written = written + 1
+  end
+  pos = pos + 2
+end
+redis.call("EXPIRE", latestKey, ttl)
+redis.call("EXPIRE", eventsKey, ttl)
+redis.call("ZREMRANGEBYRANK", eventsKey, 0, -5001)
+return written
+`;
+
+export async function saveScannerEvents(events: ScannerEventInput[], checkedAt: string) {
+  const now = Date.parse(checkedAt);
+  if (!Number.isFinite(now)) throw new Error("Invalid scanner event timestamp");
+  const valid = events.filter(event => /^[A-Z0-9]{2,30}USDT$/.test(event.symbol));
+  const args: (string | number)[] = [now, EVENT_TTL_SECONDS, valid.length];
+  for (const event of valid) args.push(event.symbol, JSON.stringify(event));
+  if (!valid.length) return { observed: 0, eventsWritten: 0 };
+  const written = await redis.eval(SAVE_EVENTS_SCRIPT, [LATEST_KEY, EVENTS_KEY], args);
+  return { observed: valid.length, eventsWritten: Number(written ?? 0) };
+}
+
+export async function getScannerEvents(limit = 100): Promise<ScannerEvent[]> {
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  const script = `local rows = redis.call("ZREVRANGE", KEYS[1], 0, tonumber(ARGV[1]) - 1); return cjson.encode(rows)`;
+  const raw: unknown = await redis.eval(script, [EVENTS_KEY], [safeLimit]);
+  const decoded: unknown = typeof raw === "string" ? JSON.parse(raw) : raw;
+  const rows = Array.isArray(decoded) ? decoded : [];
+  return rows.map((row: unknown) => {
+    const item = typeof row === "string" ? JSON.parse(row) : row as Record<string, unknown>;
+    return { ...item, eventAt: new Date(Number(item.eventAt)).toISOString(), firstSeenAt: new Date(Number(item.firstSeenAt)).toISOString(), lastSeenAt: new Date(Number(item.lastSeenAt)).toISOString() } as ScannerEvent;
+  });
 }
