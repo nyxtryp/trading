@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { isAuthenticated } from "@/lib/auth";
 import { getScannerEvents, saveScannerEvents, type ScannerEventInput } from "@/lib/coins/baseline";
 
 export const runtime = "nodejs";
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!isAuthenticated(request)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   try {
     const body = await request.json() as { checkedAt?: string; events?: ScannerEventInput[] };
     if (!body.checkedAt || !Array.isArray(body.events) || body.events.length > 100) return NextResponse.json({ error: "Invalid scanner event batch" }, { status: 400 });
