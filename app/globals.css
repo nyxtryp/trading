@@ -151,3 +151,19 @@ tr.day-future{color:#8290a5}
 .detection-event-row{display:grid;grid-template-columns:1.2fr 1fr 1.1fr .8fr .5fr;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line);font-size:10px;color:var(--muted)}
 .detection-event-row b{color:#dce9ff}.detection-event-row strong{color:var(--green)}
 @media(max-width:700px){.detection-event-row{grid-template-columns:1fr 1fr;gap:5px}.detection-event-row span:first-child{grid-column:1/-1}}
+
+
+/* Mobile-friendly three-stage accordion */
+.pipeline-heading{width:100%;border:0;border-radius:8px;background:transparent;color:inherit;text-align:left;cursor:pointer}
+.pipeline-heading:hover{background:#111c2c}
+.pipeline-heading-right{display:flex;align-items:center;gap:7px;flex-shrink:0}
+.pipeline-heading-right i{display:none;font-style:normal;color:#9bc0ff;font-size:17px}
+.pipeline-more{display:block;width:100%;margin-top:4px;padding:10px;background:#17263d;border:1px solid #30415b;color:#bcd3f6;font-size:11px}
+.pipeline-empty{padding:12px;color:var(--muted);font-size:11px}
+@media(max-width:850px){
+  .pipeline-column:not([data-open="true"]) .coin-results{display:none}
+  .pipeline-heading{min-height:0;padding:9px 5px}
+  .pipeline-heading-right i{display:block}
+  .pipeline-heading p{margin-bottom:2px}
+  .pipeline-column[data-open="true"]{border-color:#426b9b}
+}
