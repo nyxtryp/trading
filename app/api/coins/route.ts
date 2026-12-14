@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { calculateBaselineStats, saveBaselineSamples, type BaselineSample } from "@/lib/coins/baseline";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -15,6 +16,12 @@ type Candidate = {
   entry: number; stop: number; target: number; structure: string;
   stage: "early" | "pre-pump" | "impulse" | "pullback" | "extended" | "bearish" | "absorption";
   pipelineStage: "watch" | "building" | "confirmed-long";
+  personalBaselineScore: number;
+  baselineSamples: number;
+  relativeVolume1m: number | null;
+  relativeVolume5m: number | null;
+  relativeVolume15m: number | null;
+  baselineSignals: string[];
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number; social: SocialSignal;
 };
@@ -250,7 +257,9 @@ export async function GET() {
       const largeBuyActivity = largeTradeCount >= 2 && largeTradeVolumeRatio >= 0.12 && largeBuyShare >= 0.62;
       return { ...item, largeTradeCount, largeTradeVolumeRatio, largeBuyShare, largeTradeSampled: Boolean(trades?.sampled), anomaly: item.anomaly || largeBuyActivity };
     });
-    const candidates: Candidate[] = withOi.filter(item => item.anomaly).map(item => {
+    const baselineSamples: BaselineSample[] = withOi.map(item => ({ symbol: item.symbol, volume1m: round(item.v1, 3), volume5m: round(item.v5, 3), volume15m: round(item.v15, 3), sustainedVolume: round(item.sustainedVolumeRatio, 3), oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h, 3), takerBuyRatio: round(item.takerBuyRatio, 4), change1h: round(item.change1h, 3) }));
+    const baselineStats = await calculateBaselineStats(baselineSamples, checkedAt).catch(() => ({}));
+    const candidates: Candidate[] = withOi.filter(item => item.anomaly || (baselineStats[item.symbol]?.score ?? 0) >= 4).map(item => {
       const bearishPressure = item.change1m <= -1.2 || item.change5m <= -1.8 ||
         (item.change1m <= -0.45 && item.takerBuyRatio < 0.44) ||
         (item.change5m <= -0.8 && item.takerBuyRatio < 0.46) ||
@@ -267,7 +276,8 @@ export async function GET() {
       const weakPriceResponse = item.change15m <= 0.2 && item.change1h <= 0.35 && item.change3h <= 1.5;
       const absorption = !bearish && !pullback && strongActivity && buyerDominance && weakPriceResponse &&
         (item.oiChange1h === null || item.oiChange1h <= 0.35);
-      const signals: string[] = [];
+      const personalBaseline = baselineStats[item.symbol];
+      const signals: string[] = [...(personalBaseline?.signals ?? [])];
       if (item.v1 >= 1.6) signals.push(`Объём 1m: ${round(item.v1, 1)}× от медианы часа`);
       if (item.v5 >= 1.4) signals.push(`Объём 5m: ${round(item.v5, 1)}× от медианы трёх часов`);
       if (item.v15 >= 1.35) signals.push(`Объём 15m: ${round(item.v15, 1)}× от медианы 4.5 часов`);
@@ -295,7 +305,7 @@ export async function GET() {
       const compressionScore = item.compression1h <= 0.5 && item.compression4h <= 0.5 ? 7 : 0;
       const trendScore = Math.min(8, Math.max(0, item.change3h * 1.1 + item.change1h * 1.5));
       const timeframeScore = (item.change1h > 0 ? 1 : 0) + (item.change15m > 0 ? 1 : 0) + (item.change5m > 0 ? 1 : 0) + (item.change1m > 0 ? 1 : 0);
-      const baseScore = Math.round(volumeScore + sustainedScore + oiScore + buyerScore + momentumScore + structureScore + socialScore + largeTradeScore + compressionScore + trendScore + timeframeScore);
+      const baseScore = Math.round(volumeScore + sustainedScore + oiScore + buyerScore + momentumScore + structureScore + socialScore + largeTradeScore + compressionScore + trendScore + timeframeScore + (personalBaseline?.score ?? 0));
       const fundingPenalty = item.funding === null ? 0 : item.funding >= 0.0005 ? 10 : item.funding >= 0.0003 ? 5 : 0;
       const extended = item.change5m >= 2.2 || item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
       const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
@@ -319,6 +329,9 @@ export async function GET() {
         takerBuyRatio: round(item.takerBuyRatio, 4), support: item.support, resistance: item.resistance,
         change1m: round(item.change1m), change5m: round(item.change5m), change15m: round(item.change15m), change1h: round(item.change1h),
         score, signals, entry: item.price, stop, target: item.price * 1.01, structure, stage, pipelineStage,
+        personalBaselineScore: personalBaseline?.score ?? 0, baselineSamples: personalBaseline?.count ?? 0,
+        relativeVolume1m: personalBaseline?.relativeVolume1m ?? null, relativeVolume5m: personalBaseline?.relativeVolume5m ?? null,
+        relativeVolume15m: personalBaseline?.relativeVolume15m ?? null, baselineSignals: personalBaseline?.signals ?? [],
         timeframeStatus: {
           "1h": item.change1h > 0 ? "Рост" : "Слабость/снижение",
           "15m": item.change15m > 0 ? "Рост" : "Слабость/снижение",
@@ -328,6 +341,7 @@ export async function GET() {
         extension15m: round(item.change15m), social: item.social,
       };
     });
+    await saveBaselineSamples(baselineSamples, checkedAt).catch(error => console.error("Baseline sample save failed", error));
     candidates.sort((a, b) => b.score - a.score);
     const buckets = {
       early: candidates.filter(x => x.stage === "early").slice(0, 25),
@@ -347,7 +361,7 @@ export async function GET() {
       universeSize: universe.length, scannedCount: processedCount, requestedCount: universe.length,
       totalCandidateCount: candidates.length, hiddenCandidateCount: Math.max(0, candidates.length - selectedCandidates.length),
       unavailableCount: Math.max(0, universe.length - processedCount), candidates: selectedCandidates,
-      baselineSamples: withOi.map(item => ({ symbol: item.symbol, price: item.price, volume1m: round(item.v1, 3), volume5m: round(item.v5, 3), volume15m: round(item.v15, 3), sustainedVolume: round(item.sustainedVolumeRatio, 3), oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h, 3), takerBuyRatio: round(item.takerBuyRatio, 4), change1h: round(item.change1h, 3), socialScore: item.social.score, largeBuyShare: item.largeTradeSampled ? round(item.largeBuyShare, 3) : null })),
+      baselineSamples,
       socialFeedCount: socialMap.size,
       limitations: [
         "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
