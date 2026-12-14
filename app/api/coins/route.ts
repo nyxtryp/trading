@@ -14,6 +14,7 @@ type Candidate = {
   change15m: number; change1h: number; score: number; signals: string[];
   entry: number; stop: number; target: number; structure: string;
   stage: "early" | "pre-pump" | "impulse" | "pullback" | "extended" | "bearish" | "absorption";
+  pipelineStage: "watch" | "building" | "confirmed-long";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number; social: SocialSignal;
 };
@@ -298,8 +299,13 @@ export async function GET() {
       const fundingPenalty = item.funding === null ? 0 : item.funding >= 0.0005 ? 10 : item.funding >= 0.0003 ? 5 : 0;
       const extended = item.change5m >= 2.2 || item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
       const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
+      const confirmedLong = !bearish && !pullback && !extended && item.breakout &&
+        item.change1h > 0 && item.change15m >= 0.35 && item.change5m > 0.15 &&
+        item.takerBuyRatio >= 0.55 && (item.oiChange1h ?? 0) >= 0.5 &&
+        (item.funding === null || item.funding < 0.0005);
       const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && ((item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
       const stage: Candidate["stage"] = bearish ? "bearish" : pullback ? "pullback" : extended ? "extended" : absorption ? "absorption" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
+      const pipelineStage: Candidate["pipelineStage"] = confirmedLong ? "confirmed-long" : impulse || pullback ? "building" : "watch";
       const stagePenalty = stage === "extended" ? 24 : stage === "bearish" ? 28 : stage === "pullback" ? 10 : stage === "absorption" ? 5 : stage === "impulse" ? 5 : 0;
       const score = Math.max(0, Math.min(100, baseScore - fundingPenalty - stagePenalty));
       const structure = absorption ? "Объём есть, цена не реагирует" : item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : item.compression1h <= 0.5 && item.compression4h <= 0.5 ? "Сжатие перед возможным движением" : "Ранняя аномалия";
@@ -312,7 +318,7 @@ export async function GET() {
         oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h), funding: item.funding,
         takerBuyRatio: round(item.takerBuyRatio, 4), support: item.support, resistance: item.resistance,
         change1m: round(item.change1m), change5m: round(item.change5m), change15m: round(item.change15m), change1h: round(item.change1h),
-        score, signals, entry: item.price, stop, target: item.price * 1.01, structure, stage,
+        score, signals, entry: item.price, stop, target: item.price * 1.01, structure, stage, pipelineStage,
         timeframeStatus: {
           "1h": item.change1h > 0 ? "Рост" : "Слабость/снижение",
           "15m": item.change15m > 0 ? "Рост" : "Слабость/снижение",
