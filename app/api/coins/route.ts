@@ -276,6 +276,7 @@ export async function GET() {
       if (absorption) signals.push("Объём и покупки высокие, но цена почти не растёт; OI не подтверждает приток новых позиций. Возможное поглощение покупок — наблюдать, не входить без реакции цены.");
       if (item.funding !== null && item.funding >= 0.0003) signals.push(`Funding повышен: ${round(item.funding * 100, 4)}% — это снижает привлекательность нового LONG-входа`);
       if (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05) signals.push(`Устойчивый восходящий разгон: +${round(item.change3h)}% за 3ч, +${round(item.change1h)}% за 1ч`);
+      if (item.multiHourTrend) signals.push(`Плавный многчасовой рост: +${round(item.change6h)}% за 6ч, +${round(item.change3h)}% за 3ч — ранний критерий`);
       if (item.social.profiles || item.social.boosts || item.social.takeovers) signals.push(`Социальный след DEX: профили ${item.social.profiles}, бусты ${item.social.boosts}, community takeover ${item.social.takeovers}`);
       if (item.nearResistance) signals.push("Цена поджимается к верхней границе диапазона");
       if (item.breakout) signals.push("Цена выше локального максимума 5m");
@@ -296,7 +297,7 @@ export async function GET() {
       const fundingPenalty = item.funding === null ? 0 : item.funding >= 0.0005 ? 10 : item.funding >= 0.0003 ? 5 : 0;
       const extended = item.change5m >= 2.2 || item.change15m >= 4.5 || item.change1h >= 9 || item.change3h >= 18;
       const impulse = item.change5m >= 0.65 || item.change15m >= 1.4;
-      const prePump = !extended && (item.multiHourTrend || item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && ((item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
+      const prePump = !extended && (item.multiHourTrend || item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && (item.multiHourTrend || (item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
       const stage: Candidate["stage"] = bearish ? "bearish" : pullback ? "pullback" : extended ? "extended" : absorption ? "absorption" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
       const stagePenalty = stage === "extended" ? 24 : stage === "bearish" ? 28 : stage === "pullback" ? 10 : stage === "absorption" ? 5 : stage === "impulse" ? 5 : 0;
       const score = Math.max(0, Math.min(100, baseScore - fundingPenalty - stagePenalty));
