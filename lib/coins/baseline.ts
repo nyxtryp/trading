@@ -315,7 +315,7 @@ export async function getRecentDetectionEvents(limit = 100): Promise<DetectionEv
     return rows
   `;
   const raw: unknown = await redis.eval(script, [EVENTS_KEY], [safeLimit]);
-  const rows = decodeRedisResult<unknown[]>(raw) ?? [];
+  const rows: unknown[] = Array.isArray(raw) ? raw : raw == null ? [] : [raw];
   return rows.flatMap(row => {
     try {
       const parsed = typeof row === "string" ? JSON.parse(row) : row;
