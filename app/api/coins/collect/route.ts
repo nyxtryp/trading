@@ -14,7 +14,7 @@ export async function POST(request: Request) {
   try {
     // Call the market scanner directly inside this function. This avoids an
     // extra HTTP hop through the project's SSO-protected deployment URL.
-    const response = await scanCoins();
+    const response = await scanCoins(new Request("https://internal/api/coins?rotationWindowMs=900000"));
     if (!response.ok) throw new Error(`Market scan failed: HTTP ${response.status}`);
     const data = await response.json() as { checkedAt: string; baselineSamples?: BaselineSample[]; candidates?: ScannerEventInput[] };
     if (!data.baselineSamples?.length) throw new Error("Market scan returned no baseline samples");
