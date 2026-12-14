@@ -34,7 +34,7 @@ const isCurrentCandidate = (x: unknown): x is SavedCandidate => {
   const c = x as Partial<SavedCandidate>;
   return typeof c.symbol === "string" && typeof c.firstSeen === "string" && typeof c.lastSeen === "string" &&
     typeof c.volumeRatio1m === "number" && typeof c.volumeRatio5m === "number" &&
-    typeof c.volumeRatio15m === "number" && typeof c.change3h === "number" && typeof c.sustainedVolumeRatio === "number" && typeof c.largeTradeCount === "number" && typeof c.largeTradeSampled === "boolean" && typeof c.largeTradeVolumeRatio === "number" && typeof c.compression1h === "number" && typeof c.compression4h === "number" && typeof c.social === "object" && !!c.social && typeof c.timeframeStatus === "object" && !!c.timeframeStatus;
+    typeof c.volumeRatio15m === "number" && typeof c.change3h === "number" && typeof c.pipelineStage === "string" && typeof c.sustainedVolumeRatio === "number" && typeof c.largeTradeCount === "number" && typeof c.largeTradeSampled === "boolean" && typeof c.largeTradeVolumeRatio === "number" && typeof c.compression1h === "number" && typeof c.compression4h === "number" && typeof c.social === "object" && !!c.social && typeof c.timeframeStatus === "object" && !!c.timeframeStatus;
 };
 export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
@@ -52,10 +52,12 @@ export default function CoinSearchPage() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/coins/events?limit=60", { cache: "no-store" }).then(response => response.ok ? response.json() : null).then(data => {
+    const refresh = () => fetch("/api/coins/events?limit=60", { cache: "no-store" }).then(response => response.ok ? response.json() : null).then(data => {
       if (!cancelled && Array.isArray(data?.events)) setServerEvents(data.events as DetectionEvent[]);
     }).catch(() => undefined);
-    return () => { cancelled = true; };
+    void refresh();
+    const timer = window.setInterval(() => { void refresh(); }, 180000);
+    return () => { cancelled = true; window.clearInterval(timer); };
   }, []);
 
   useEffect(() => {
@@ -154,7 +156,7 @@ export default function CoinSearchPage() {
     {result && !loading && <>
       <section className="scan-result-head"><div><div className="eyebrow">РЕЗУЛЬТАТ СКАНИРОВАНИЯ</div><h2>Аномалии по стадии и силе</h2><p>Обработано {result.scannedCount} из {result.requestedCount ?? result.universeSize}; без данных: {result.unavailableCount ?? 0}. В текущем проходе: {result.currentCandidateCount ?? result.candidates.length}. Всего аномалий: {result.totalCandidateCount ?? result.candidates.length}; показано с историей: {result.candidates.length}; скрыто из-за лимита: {result.hiddenCandidateCount ?? 0}.</p></div><div className="result-count"><b>{result.candidates.length}</b><span>монет</span></div></section>
       {result.candidates.length === 0 ? <section className="panel empty-result"><b>Новых аномалий пока нет</b><p>Автопоиск продолжится через три минуты. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
-        <div className="pipeline-grid">{([{ id: "watch", title: "Раннее обнаружение", hint: "Необычная активность до сильного движения", items: result.candidates.filter(x => x.pipelineStage === "watch") }, { id: "building", title: "Формирование импульса", hint: "Активность усиливается, цена начинает реагировать", items: result.candidates.filter(x => x.pipelineStage === "building") }, { id: "confirmed", title: "Подтверждённый LONG", hint: "Пробой и рыночные подтверждения совпали", items: result.candidates.filter(x => x.pipelineStage === "confirmed-long") }] as const).map(section => <section className="pipeline-column" key={section.id}><div className="pipeline-heading"><div><h3>{section.title}</h3><p>{section.hint}</p></div><b>{section.items.length}</b></div><div className="coin-results">{section.items.map((coin, index) => {
+        <div className="pipeline-grid">{([{ id: "watch", title: "Раннее обнаружение", hint: "Необычная активность до сильного движения", items: result.candidates.filter(x => x.pipelineStage === "watch") }, { id: "building", title: "Формирование импульса", hint: "Активность усиливается, цена начинает реагировать", items: result.candidates.filter(x => x.pipelineStage === "building") }, { id: "confirmed", title: "Подтверждённый LONG", hint: "Пробой и рыночные подтверждения совпали", items: result.candidates.filter(x => x.pipelineStage === "confirmed-long") }] as const).map(section => <section className="pipeline-column" key={section.id}><div className="pipeline-heading"><div><h3>{section.title}</h3><p>{section.hint}</p></div><b>{section.items.length}</b></div><div className="coin-results">{section.items.length === 0 ? <div className="pipeline-empty">Пока нет монет на этой стадии</div> : section.items.map((coin, index) => {
           const saved = coin as SavedCandidate;
           const expanded = expandedSymbol === coin.symbol;
           const activeNow = !!lastRun && saved.lastSeen === lastRun;
