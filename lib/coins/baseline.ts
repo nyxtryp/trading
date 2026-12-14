@@ -276,16 +276,31 @@ export type DetectionEvent = {
 };
 
 const EVENTS_KEY = "coins:detection-events:v1";
+const EVENT_STATE_KEY = "coins:detection-state:v1";
 const EVENT_TTL_SECONDS = 8 * 24 * 60 * 60;
 const SAVE_EVENTS_SCRIPT = `
 local key = KEYS[1]
+local stateKey = KEYS[2]
 local timestamp = tonumber(ARGV[1])
 local cutoff = tonumber(ARGV[2])
 local ttl = tonumber(ARGV[3])
 local count = tonumber(ARGV[4])
 local pos = 5
+local saved = 0
 for i = 1, count do
-  redis.call("ZADD", key, timestamp + i / 1000000, ARGV[pos])
+  local event = cjson.decode(ARGV[pos])
+  local previousRaw = redis.call("HGET", stateKey, event.symbol)
+  local shouldSave = true
+  if previousRaw then
+    local previous = cjson.decode(previousRaw)
+    local lastSeen = tonumber(previous.lastSeen) or 0
+    shouldSave = previous.stage ~= event.pipelineStage or timestamp - lastSeen >= 1800000
+  end
+  if shouldSave then
+    redis.call("ZADD", key, timestamp + i / 1000000, ARGV[pos])
+    saved = saved + 1
+  end
+  redis.call("HSET", stateKey, event.symbol, cjson.encode({ stage = event.pipelineStage, lastSeen = timestamp }))
   pos = pos + 1
 end
 redis.call("ZREMRANGEBYSCORE", key, "-inf", cutoff)
@@ -294,7 +309,8 @@ if total > 20000 then
   redis.call("ZREMRANGEBYRANK", key, 0, total - 20000 - 1)
 end
 redis.call("EXPIRE", key, ttl)
-return count
+redis.call("EXPIRE", stateKey, ttl)
+return saved
 `;
 
 export async function saveDetectionEvents(events: DetectionEvent[], checkedAt: string) {
@@ -304,7 +320,7 @@ export async function saveDetectionEvents(events: DetectionEvent[], checkedAt: s
   if (!valid.length) return { saved: 0 };
   const args: (string | number)[] = [timestamp, timestamp - 7 * 24 * 60 * 60 * 1000, EVENT_TTL_SECONDS, valid.length];
   for (const event of valid) args.push(JSON.stringify({ ...event, checkedAt }));
-  const saved = await redis.eval(SAVE_EVENTS_SCRIPT, [EVENTS_KEY], args);
+  const saved = await redis.eval(SAVE_EVENTS_SCRIPT, [EVENTS_KEY, EVENT_STATE_KEY], args);
   return { saved: Number(saved) || valid.length };
 }
 
