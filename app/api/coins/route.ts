@@ -320,7 +320,7 @@ export async function GET() {
         (item.funding === null || item.funding < 0.0005);
       const prePump = !extended && (item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && ((item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
       const stage: Candidate["stage"] = bearish ? "bearish" : pullback ? "pullback" : extended ? "extended" : absorption ? "absorption" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
-      const pipelineStage: Candidate["pipelineStage"] = confirmedLong ? "confirmed-long" : impulse || pullback ? "building" : "watch";
+      const pipelineStage: Candidate["pipelineStage"] = confirmedLong ? "confirmed-long" : impulse && !bearish && !extended ? "building" : "watch";
       const stagePenalty = stage === "extended" ? 24 : stage === "bearish" ? 28 : stage === "pullback" ? 10 : stage === "absorption" ? 5 : stage === "impulse" ? 5 : 0;
       const score = Math.max(0, Math.min(100, baseScore - fundingPenalty - stagePenalty));
       const structure = absorption ? "Объём есть, цена не реагирует" : item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : item.compression1h <= 0.5 && item.compression4h <= 0.5 ? "Сжатие перед возможным движением" : "Ранняя аномалия";
@@ -345,7 +345,7 @@ export async function GET() {
         },
         extension15m: round(item.change15m), social: item.social,
       };
-    });
+    }).filter(candidate => candidate.stage !== "bearish" && candidate.stage !== "extended");
     await saveBaselineSamples(baselineSamples, checkedAt).catch(error => console.error("Baseline sample save failed", error));
     candidates.sort((a, b) => b.score - a.score);
     const watchCandidates = candidates.filter(x => x.pipelineStage === "watch").slice(0, 30);
