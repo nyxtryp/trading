@@ -284,14 +284,17 @@ for i = 1, count do
   local firstSeen = now
   local sameEpisode = old and tonumber(old.lastSeenMs or 0) >= now - 1800000
   if sameEpisode then firstSeen = tonumber(old.firstSeenMs or now) end
-  local scoreDelta = old and math.abs(tonumber(incoming.score or 0) - tonumber(old.score or 0)) or 0
-  local oldPrice = old and tonumber(old.price or 0) or 0
+  local scoreDelta = old and math.abs(tonumber(incoming.score or 0) - tonumber(old.lastEventScore or old.score or 0)) or 0
+  local oldEventPrice = old and tonumber(old.lastEventPrice or old.price or 0) or 0
   local newPrice = tonumber(incoming.price or 0)
-  local priceDeltaPct = oldPrice > 0 and math.abs(newPrice / oldPrice - 1) * 100 or 0
-  local shouldLog = not sameEpisode or old.stage ~= incoming.stage or scoreDelta >= 8 or priceDeltaPct >= 1
+  local priceDeltaPct = oldEventPrice > 0 and math.abs(newPrice / oldEventPrice - 1) * 100 or 0
+  local shouldLog = not sameEpisode or old.lastEventStage ~= incoming.stage or scoreDelta >= 8 or priceDeltaPct >= 1
   incoming.firstSeenMs = firstSeen
   incoming.lastSeenMs = now
   incoming.lastEventMs = (shouldLog and now or (old and tonumber(old.lastEventMs or now) or now))
+  incoming.lastEventScore = shouldLog and tonumber(incoming.score or 0) or (old and tonumber(old.lastEventScore or old.score or 0) or tonumber(incoming.score or 0))
+  incoming.lastEventPrice = shouldLog and newPrice or (old and tonumber(old.lastEventPrice or old.price or 0) or newPrice)
+  incoming.lastEventStage = shouldLog and incoming.stage or (old and old.lastEventStage or incoming.stage)
   redis.call("HSET", latestKey, symbol, cjson.encode(incoming))
   if shouldLog then
     local event = {}
