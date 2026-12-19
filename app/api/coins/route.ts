@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { calculateBaselineStats, type BaselineSample } from "@/lib/coins/baseline";
+import { calculateBaselineStats, type BaselineSample, type BaselineStats } from "@/lib/coins/baseline";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -274,7 +274,7 @@ export async function GET(request?: Request) {
       sustainedVolume: item.sustainedVolumeRatio, oiChange1h: item.oiChange1h,
       takerBuyRatio: item.takerBuyRatio, change1h: item.change1h,
     }));
-    const baselineStats = await calculateBaselineStats(baselineInput, checkedAt).catch(error => {
+    const baselineStats: Record<string, BaselineStats> = await calculateBaselineStats(baselineInput, checkedAt).catch(error => {
       console.error("Personal baseline lookup failed", error);
       return {};
     });
