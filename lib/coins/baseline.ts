@@ -276,10 +276,12 @@ export async function getBaselineSummary() {
 
 const LATEST_KEY = "coins:scanner:latest:v1";
 const EVENTS_KEY = "coins:scanner:events:v1";
+const EVALUATION_KEY = "coins:scanner:evaluation:v1";
 const EVENT_TTL_SECONDS = 35 * 24 * 60 * 60;
 const SAVE_EVENTS_SCRIPT = `
 local latestKey = KEYS[1]
 local eventsKey = KEYS[2]
+local evaluationKey = KEYS[3]
 local now = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
 local count = tonumber(ARGV[3])
@@ -304,6 +306,15 @@ for i = 1, count do
   incoming.lastEventScore = shouldLog and tonumber(incoming.score or 0) or (old and tonumber(old.lastEventScore or old.score or 0) or tonumber(incoming.score or 0))
   incoming.lastEventPrice = shouldLog and newPrice or (old and tonumber(old.lastEventPrice or old.price or 0) or newPrice)
   incoming.lastEventStage = shouldLog and incoming.stage or (old and old.lastEventStage or incoming.stage)
+  if shouldLog then
+    incoming.evaluation = {}
+    redis.call("HSET", evaluationKey, symbol .. ":" .. tostring(now), cjson.encode({
+      symbol = symbol, detectedAt = now, detectedPrice = newPrice,
+      score = tonumber(incoming.score or 0), stage = incoming.stage
+    }))
+  else
+    incoming.evaluation = old and old.evaluation or {}
+  end
   redis.call("HSET", latestKey, symbol, cjson.encode(incoming))
   if shouldLog then
     local event = {}
@@ -316,20 +327,90 @@ for i = 1, count do
   end
   pos = pos + 2
 end
+-- Update outcome measurements using the full market price snapshot, not only
+-- coins that remain candidates. This avoids survivorship bias from vanished signals.
+local priceCount = tonumber(ARGV[pos] or 0)
+pos = pos + 1
+local horizons = {
+  {"m15", 900000}, {"m30", 1800000}, {"h1", 3600000}, {"h3", 10800000}
+}
+for i = 1, priceCount do
+  local symbol = ARGV[pos]
+  local price = tonumber(ARGV[pos + 1] or 0)
+  pos = pos + 2
+  local rawLatest = redis.call("HGET", latestKey, symbol)
+  if rawLatest and price > 0 then
+    local latest = cjson.decode(rawLatest)
+    local detectedAt = tonumber(latest.lastEventMs or 0)
+    local detectedPrice = tonumber(latest.lastEventPrice or latest.price or 0)
+    if detectedAt > 0 and detectedPrice > 0 then
+      local eventId = symbol .. ":" .. tostring(detectedAt)
+      local rawEvaluation = redis.call("HGET", evaluationKey, eventId)
+      if rawEvaluation then
+        local evaluation = cjson.decode(rawEvaluation)
+        for _, horizon in ipairs(horizons) do
+          local label = horizon[1]
+          if now - detectedAt >= horizon[2] and evaluation[label] == nil then
+            local change = (price / detectedPrice - 1) * 100
+            evaluation[label] = change
+            redis.call("HINCRBY", evaluationKey, label .. "_count", 1)
+            if change > 0 then redis.call("HINCRBY", evaluationKey, label .. "_positive", 1) end
+            redis.call("HINCRBYFLOAT", evaluationKey, label .. "_sum", change)
+          end
+        end
+        redis.call("HSET", evaluationKey, eventId, cjson.encode(evaluation))
+      end
+    end
+  end
+end
 redis.call("EXPIRE", latestKey, ttl)
 redis.call("EXPIRE", eventsKey, ttl)
+redis.call("EXPIRE", evaluationKey, ttl)
 return written
 `;
 
-export async function saveScannerEvents(events: ScannerEventInput[], checkedAt: string) {
+export type ScannerPriceSnapshot = { symbol: string; price: number };
+export async function saveScannerEvents(events: ScannerEventInput[], checkedAt: string, prices: ScannerPriceSnapshot[] = []) {
   const now = Date.parse(checkedAt);
   if (!Number.isFinite(now)) throw new Error("Invalid scanner event timestamp");
   const valid = events.filter(event => /^[A-Z0-9]{2,30}USDT$/.test(event.symbol));
+  const snapshots = prices.filter(item => /^[A-Z0-9]{2,30}USDT$/.test(item.symbol) && Number.isFinite(item.price) && item.price > 0);
   const args: (string | number)[] = [now, EVENT_TTL_SECONDS, valid.length];
   for (const event of valid) args.push(event.symbol, JSON.stringify(event));
-  if (!valid.length) return { observed: 0, eventsWritten: 0 };
-  const written = await redis.eval(SAVE_EVENTS_SCRIPT, [LATEST_KEY, EVENTS_KEY], args);
-  return { observed: valid.length, eventsWritten: Number(written ?? 0) };
+  args.push(snapshots.length);
+  for (const item of snapshots) args.push(item.symbol, item.price);
+  if (!valid.length && !snapshots.length) return { observed: 0, eventsWritten: 0, pricesUpdated: 0 };
+  const written = await redis.eval(SAVE_EVENTS_SCRIPT, [LATEST_KEY, EVENTS_KEY, EVALUATION_KEY], args);
+  return { observed: valid.length, eventsWritten: Number(written ?? 0), pricesUpdated: snapshots.length };
+}
+
+export type ScannerEvaluationSummary = Record<"m15" | "m30" | "h1" | "h3", { samples: number; positive: number; winRate: number | null; averageReturn: number | null }>;
+export async function getScannerEvaluationSummary(): Promise<ScannerEvaluationSummary> {
+  const script = `
+    local key = KEYS[1]
+    local result = {}
+    for _, label in ipairs({"m15", "m30", "h1", "h3"}) do
+      result[label] = {
+        samples = tonumber(redis.call("HGET", key, label .. "_count") or 0),
+        positive = tonumber(redis.call("HGET", key, label .. "_positive") or 0),
+        sum = tonumber(redis.call("HGET", key, label .. "_sum") or 0)
+      }
+    end
+    return cjson.encode(result)
+  `;
+  const raw: unknown = await redis.eval(script, [EVALUATION_KEY], []);
+  const data = decodeRedisResult<Record<string, { samples: number; positive: number; sum: number }>>(raw) ?? {};
+  const result = {} as ScannerEvaluationSummary;
+  for (const label of ["m15", "m30", "h1", "h3"] as const) {
+    const item = data[label] ?? { samples: 0, positive: 0, sum: 0 };
+    result[label] = {
+      samples: item.samples,
+      positive: item.positive,
+      winRate: item.samples ? item.positive / item.samples * 100 : null,
+      averageReturn: item.samples ? item.sum / item.samples : null,
+    };
+  }
+  return result;
 }
 
 export async function getScannerEvents(limit = 100): Promise<ScannerEvent[]> {
