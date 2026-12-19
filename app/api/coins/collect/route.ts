@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { GET as scanCoins } from "@/app/api/coins/route";
-import { saveBaselineSamples, saveScannerEvents, type BaselineSample, type ScannerEventInput } from "@/lib/coins/baseline";
+import { saveBaselineSamples, saveScannerEvents, type BaselineSample, type ScannerEventInput, type ScannerPriceSnapshot } from "@/lib/coins/baseline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -16,12 +16,12 @@ export async function POST(request: Request) {
     // extra HTTP hop through the project's SSO-protected deployment URL.
     const response = await scanCoins(new Request("https://internal/api/coins?rotationWindowMs=900000"));
     if (!response.ok) throw new Error(`Market scan failed: HTTP ${response.status}`);
-    const data = await response.json() as { checkedAt: string; baselineSamples?: BaselineSample[]; candidates?: ScannerEventInput[] };
+    const data = await response.json() as { checkedAt: string; baselineSamples?: BaselineSample[]; candidates?: ScannerEventInput[]; priceSnapshots?: ScannerPriceSnapshot[] };
     if (!data.baselineSamples?.length) throw new Error("Market scan returned no baseline samples");
     // Persist the event journal even if baseline storage is temporarily degraded.
     const [baselineResult, journalResult] = await Promise.allSettled([
       saveBaselineSamples(data.baselineSamples, data.checkedAt),
-      saveScannerEvents(data.candidates ?? [], data.checkedAt),
+      saveScannerEvents(data.candidates ?? [], data.checkedAt, data.priceSnapshots ?? []),
     ]);
     const saved = baselineResult.status === "fulfilled" ? baselineResult.value : null;
     const journal = journalResult.status === "fulfilled" ? journalResult.value : null;
