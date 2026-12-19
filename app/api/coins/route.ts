@@ -31,8 +31,11 @@ class MarketHttpError extends Error {
     this.name = "MarketHttpError";
   }
 }
-async function getJson<T>(base: string, path: string, timeout = 12000): Promise<T> {
-  const response = await fetch(base + path, { cache: "no-store", signal: AbortSignal.timeout(timeout) });
+async function getJson<T>(base: string, path: string, timeout = 12000, cacheSeconds = 0): Promise<T> {
+  const requestOptions = cacheSeconds > 0
+    ? { next: { revalidate: cacheSeconds }, signal: AbortSignal.timeout(timeout) }
+    : { cache: "no-store" as const, signal: AbortSignal.timeout(timeout) };
+  const response = await fetch(base + path, requestOptions);
   if (!response.ok) {
     const retryHeader = response.headers.get("retry-after");
     const retrySeconds = retryHeader ? Number(retryHeader) : NaN;
@@ -42,11 +45,11 @@ async function getJson<T>(base: string, path: string, timeout = 12000): Promise<
   }
   return response.json() as Promise<T>;
 }
-async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, attempts = 3): Promise<T> {
+async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, attempts = 3, cacheSeconds = 0): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
-      return await getJson<T>(base, path, timeout);
+      return await getJson<T>(base, path, timeout, cacheSeconds);
     } catch (error) {
       lastError = error;
       // Binance 418 is an IP ban and 429 is a rate limit. Retrying either
@@ -182,7 +185,7 @@ export async function GET(request?: Request) {
   const checkedAt = new Date().toISOString();
   try {
     const [exchange, tickers, premiums, socialMap] = await Promise.all([
-      getJsonWithRetry<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo"),
+      getJsonWithRetry<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo", 12000, 3, 3600),
       getJsonWithRetry<Ticker[]>(API, "/fapi/v1/ticker/24hr"),
       getJsonWithRetry<{ symbol: string; lastFundingRate: string }[]>(API, "/fapi/v1/premiumIndex").catch(() => []),
       fetchSocialSignals(),
