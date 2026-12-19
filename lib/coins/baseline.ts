@@ -188,8 +188,16 @@ export async function saveBaselineSamples(samples: BaselineSample[], checkedAt: 
   const count = (args.length - 4) / 8;
   args[3] = count;
   if (!count) throw new Error("No valid symbols in baseline sample");
-  await redis.eval(SAVE_SCRIPT, [KEY], args);
-  return { symbols: count, bucket: new Date(bucket).toISOString() };
+  // Keep each Lua execution small. The previous single script decoded and rewrote
+  // hundreds of 7-day arrays in one Redis invocation and regularly hit Upstash's
+  // script execution limit.
+  const rows = args.slice(4);
+  const batchSize = 20;
+  for (let offset = 0; offset < rows.length; offset += batchSize * 8) {
+    const batch = rows.slice(offset, offset + batchSize * 8);
+    await redis.eval(SAVE_SCRIPT, [KEY], [cutoff, bucket, TTL_SECONDS, batch.length / 8, ...batch]);
+  }
+  return { symbols: count, batches: Math.ceil(count / batchSize), bucket: new Date(bucket).toISOString() };
 }
 
 export async function calculateBaselineStats(samples: BaselineSample[], checkedAt: string): Promise<Record<string, BaselineStats>> {
@@ -212,10 +220,16 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
     );
   }
   const count = (args.length - 3) / 8;
-  args[2] = count;
   if (!count) return {};
-  const rawResult: unknown = await redis.eval(STATS_SCRIPT, [KEY], args);
-  return decodeRedisResult<Record<string, BaselineStats>>(rawResult) ?? {};
+  const rows = args.slice(3);
+  const combined: Record<string, BaselineStats> = {};
+  const batchSize = 20;
+  for (let offset = 0; offset < rows.length; offset += batchSize * 8) {
+    const batch = rows.slice(offset, offset + batchSize * 8);
+    const rawResult: unknown = await redis.eval(STATS_SCRIPT, [KEY], [cutoff, bucket, batch.length / 8, ...batch]);
+    Object.assign(combined, decodeRedisResult<Record<string, BaselineStats>>(rawResult) ?? {});
+  }
+  return combined;
 }
 
 export async function getBaselineSummary() {
