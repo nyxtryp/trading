@@ -233,50 +233,45 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
 }
 
 export async function getBaselineSummary() {
-  const script = `
-    local key = KEYS[1]
-    local rows = redis.call("HGETALL", key)
-    local symbols = math.floor(#rows / 2)
-    local total = 0
-    local ready = 0
-    local minCount = nil
-    local maxCount = 0
-    local oldest = nil
-    local newest = nil
-    for i = 2, #rows, 2 do
-      local samples = cjson.decode(rows[i])
-      local n = #samples
-      total = total + n
-      if n >= 24 then ready = ready + 1 end
-      if minCount == nil or n < minCount then minCount = n end
-      if n > maxCount then maxCount = n end
-      for _, sample in ipairs(samples) do
-        local ts = tonumber(sample[1])
-        if oldest == nil or ts < oldest then oldest = ts end
-        if newest == nil or ts > newest then newest = ts end
-      end
-    end
-    return cjson.encode({
-      symbols = symbols,
-      samples = total,
-      readySymbols = ready,
-      minSamplesPerSymbol = minCount or 0,
-      maxSamplesPerSymbol = maxCount,
-      oldestSampleAt = oldest,
-      newestSampleAt = newest
-    })
-  `;
-  const result: unknown = await redis.eval(script, [KEY], []);
-  const summary = decodeRedisResult<{
-    symbols: number; samples: number; readySymbols: number;
-    minSamplesPerSymbol: number; maxSamplesPerSymbol: number;
-    oldestSampleAt: number | null; newestSampleAt: number | null;
-  }>(result);
-  return summary ? {
-    ...summary,
-    oldestSampleAt: summary.oldestSampleAt == null ? null : new Date(Number(summary.oldestSampleAt)).toISOString(),
-    newestSampleAt: summary.newestSampleAt == null ? null : new Date(Number(summary.newestSampleAt)).toISOString(),
-  } : { symbols: 0, samples: 0, readySymbols: 0, minSamplesPerSymbol: 0, maxSamplesPerSymbol: 0, oldestSampleAt: null, newestSampleAt: null };
+  // Scan the hash in small pages and aggregate in Node. A single Lua HGETALL
+  // plus cjson.decode of ~165k samples exceeded Upstash's script time budget.
+  let cursor = "0";
+  let symbols = 0;
+  let samples = 0;
+  let readySymbols = 0;
+  let minSamplesPerSymbol = Number.POSITIVE_INFINITY;
+  let maxSamplesPerSymbol = 0;
+  let oldest: number | null = null;
+  let newest: number | null = null;
+  do {
+    const [nextCursor, entries] = await redis.hscan<string>(KEY, cursor, { count: 25 });
+    cursor = String(nextCursor);
+    for (let index = 0; index + 1 < entries.length; index += 2) {
+      const raw = entries[index + 1];
+      const rows = typeof raw === "string" ? JSON.parse(raw) as unknown[] : raw as unknown[];
+      if (!Array.isArray(rows)) continue;
+      const count = rows.length;
+      symbols += 1;
+      samples += count;
+      if (count >= 24) readySymbols += 1;
+      minSamplesPerSymbol = Math.min(minSamplesPerSymbol, count);
+      maxSamplesPerSymbol = Math.max(maxSamplesPerSymbol, count);
+      for (const row of rows) {
+        if (!Array.isArray(row)) continue;
+        const timestamp = Number(row[0]);
+        if (!Number.isFinite(timestamp)) continue;
+        oldest = oldest === null ? timestamp : Math.min(oldest, timestamp);
+        newest = newest === null ? timestamp : Math.max(newest, timestamp);
+      }
+    }
+  } while (cursor !== "0");
+  return {
+    symbols, samples, readySymbols,
+    minSamplesPerSymbol: Number.isFinite(minSamplesPerSymbol) ? minSamplesPerSymbol : 0,
+    maxSamplesPerSymbol,
+    oldestSampleAt: oldest === null ? null : new Date(oldest).toISOString(),
+    newestSampleAt: newest === null ? null : new Date(newest).toISOString(),
+  };
 }
 
 const LATEST_KEY = "coins:scanner:latest:v1";
