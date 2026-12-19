@@ -13,9 +13,7 @@ type Candidate = {
   extension15m: number; social: SocialSignal;
   personalBaselineScore?: number; baselineSamples?: number; relativeVolume1m?: number | null; relativeVolume5m?: number | null; relativeVolume15m?: number | null; baselineSignals?: string[];
 };
-type BaselineSample = { symbol: string; price: number; volume1m: number; volume5m: number; volume15m: number; sustainedVolume: number; oiChange1h: number | null; takerBuyRatio: number; change1h: number; socialScore: number; largeBuyShare: number | null };
-type BaselineStats = { count: number; score: number; relativeVolume1m: number | null; relativeVolume5m: number | null; relativeVolume15m: number | null; signals: string[] };
-type ScanResult = { checkedAt: string; source: string; universeSize: number; eligibleMarketCount?: number; rotationOffset?: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; priceSnapshots?: { symbol: string; price: number }[]; limitations: string[]; error?: string; socialFeedCount?: number };
+type ScanResult = { checkedAt: string; source: string; universeSize: number; eligibleMarketCount?: number; rotationOffset?: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; priceSnapshots?: { symbol: string; price: number }[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type ServerEvent = { symbol: string; price: number; score: number; stage: Candidate["stage"]; firstSeenAt: string; lastSeenAt: string; eventAt: string; signals: string[] };
 type EvaluationSummary = Record<"m15" | "m30" | "h1" | "h3", { samples: number; positive: number; winRate: number | null; averageReturn: number | null }>;
@@ -23,7 +21,6 @@ type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
 const HISTORY_KEY = "trading180-coin-scan-history";
 const DETECTION_TTL = 2 * 60 * 60 * 1000;
-const BASELINE_INTERVAL = 15 * 60 * 1000;
 const money = (n: number) => n >= 100 ? n.toLocaleString("en-US", { maximumFractionDigits: 4 }) : n >= 1 ? n.toFixed(4) : n.toPrecision(5);
 const pct = (n: number | null, digits = 2) => n === null ? "Нет данных" : `${n > 0 ? "+" : ""}${n.toFixed(digits)}%`;
 const fundingPct = (n: number | null) => n === null ? "Нет данных" : `${(n * 100).toFixed(4)}%`;
@@ -49,8 +46,6 @@ export default function CoinSearchPage() {
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
   const detectionsRef = useRef<SavedCandidate[]>([]);
   const scanBusy = useRef(false);
-  const baselineStatsRef = useRef<Record<string, BaselineStats>>({});
-  const baselineFetchedAt = useRef(0);
 
   useEffect(() => {
     void fetch("/api/coins/events?limit=80", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(data => { if (data?.events) setServerEvents(data.events as ServerEvent[]); if (data?.evaluation) setEvaluation(data.evaluation as EvaluationSummary); }).catch(() => {});
@@ -89,21 +84,6 @@ export default function CoinSearchPage() {
       const data = await response.json() as ScanResult;
       if (!response.ok) throw new Error(data.error || "Не удалось выполнить поиск");
       setLastRun(data.checkedAt);
-      if (Date.now() - baselineFetchedAt.current >= BASELINE_INTERVAL) {
-        try {
-          const baselineResponse = await fetch("/api/coins/baseline", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ checkedAt: data.checkedAt, samples: data.baselineSamples ?? [] }),
-            cache: "no-store",
-          });
-          if (baselineResponse.ok) {
-            const baselineData = await baselineResponse.json() as { stats?: Record<string, BaselineStats> };
-            baselineStatsRef.current = baselineData.stats ?? {};
-            baselineFetchedAt.current = Date.now();
-          }
-        } catch { /* the live scan remains available if baseline storage is temporarily unavailable */ }
-      }
       try {
         await fetch("/api/coins/events", {
           method: "POST",
@@ -124,14 +104,7 @@ export default function CoinSearchPage() {
           if (journalData.evaluation) setEvaluation(journalData.evaluation);
         }
       } catch { /* local scan results remain available if the journal is temporarily unavailable */ }
-      const currentCandidates = data.candidates.map(candidate => {
-        // The API now uses personal-baseline anomalies for discovery and scoring.
-        // Keep the client-side fallback only for older deployments/responses.
-        const stats = baselineStatsRef.current[candidate.symbol];
-        return candidate.personalBaselineScore === undefined && stats
-          ? { ...candidate, score: Math.min(100, candidate.score + stats.score), personalBaselineScore: stats.score, baselineSamples: stats.count, relativeVolume1m: stats.relativeVolume1m, relativeVolume5m: stats.relativeVolume5m, relativeVolume15m: stats.relativeVolume15m, baselineSignals: stats.signals }
-          : candidate;
-      });
+      const currentCandidates = data.candidates;
       const previous = new Map(detectionsRef.current.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
       for (const candidate of currentCandidates) {
         const old = previous.get(candidate.symbol);
