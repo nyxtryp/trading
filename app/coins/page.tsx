@@ -121,8 +121,12 @@ export default function CoinSearchPage() {
         }
       } catch { /* local scan results remain available if the journal is temporarily unavailable */ }
       const currentCandidates = data.candidates.map(candidate => {
+        // The API now uses personal-baseline anomalies for discovery and scoring.
+        // Keep the client-side fallback only for older deployments/responses.
         const stats = baselineStatsRef.current[candidate.symbol];
-        return stats ? { ...candidate, score: Math.min(100, candidate.score + stats.score), personalBaselineScore: stats.score, baselineSamples: stats.count, relativeVolume1m: stats.relativeVolume1m, relativeVolume5m: stats.relativeVolume5m, relativeVolume15m: stats.relativeVolume15m, baselineSignals: stats.signals } : candidate;
+        return candidate.personalBaselineScore === undefined && stats
+          ? { ...candidate, score: Math.min(100, candidate.score + stats.score), personalBaselineScore: stats.score, baselineSamples: stats.count, relativeVolume1m: stats.relativeVolume1m, relativeVolume5m: stats.relativeVolume5m, relativeVolume15m: stats.relativeVolume15m, baselineSignals: stats.signals }
+          : candidate;
       });
       const previous = new Map(detectionsRef.current.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
       for (const candidate of currentCandidates) {
