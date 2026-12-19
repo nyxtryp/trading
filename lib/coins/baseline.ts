@@ -248,7 +248,7 @@ export async function getBaselineSummary() {
     cursor = String(nextCursor);
     for (let index = 0; index + 1 < entries.length; index += 2) {
       const raw = entries[index + 1];
-      const rows = typeof raw === "string" ? JSON.parse(raw) as unknown[] : raw as unknown[];
+      const rows: unknown[] = typeof raw === "string" ? JSON.parse(raw) as unknown[] : Array.isArray(raw) ? raw : [];
       if (!Array.isArray(rows)) continue;
       const count = rows.length;
       symbols += 1;
