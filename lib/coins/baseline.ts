@@ -298,26 +298,6 @@ for i = 1, count do
   local scoreDelta = old and math.abs(tonumber(incoming.score or 0) - tonumber(old.lastEventScore or old.score or 0)) or 0
   local oldEventPrice = old and tonumber(old.lastEventPrice or old.price or 0) or 0
   local newPrice = tonumber(incoming.price or 0)
-  -- Finalize the previous signal before a material change starts a new event.
-  if old and tonumber(old.lastEventMs or 0) > 0 and oldEventPrice > 0 then
-    local oldAt = tonumber(old.lastEventMs)
-    local oldId = symbol .. ":" .. tostring(oldAt)
-    local rawOldEvaluation = redis.call("HGET", evaluationKey, oldId)
-    if rawOldEvaluation then
-      local oldEvaluation = cjson.decode(rawOldEvaluation)
-      for _, horizon in ipairs({{"m15", 900000}, {"m30", 1800000}, {"h1", 3600000}, {"h3", 10800000}}) do
-        local label = horizon[1]
-        if now - oldAt >= horizon[2] and oldEvaluation[label] == nil then
-          local change = (newPrice / oldEventPrice - 1) * 100
-          oldEvaluation[label] = change
-          redis.call("HINCRBY", evaluationKey, label .. "_count", 1)
-          if change > 0 then redis.call("HINCRBY", evaluationKey, label .. "_positive", 1) end
-          redis.call("HINCRBYFLOAT", evaluationKey, label .. "_sum", change)
-        end
-      end
-      redis.call("HSET", evaluationKey, oldId, cjson.encode(oldEvaluation))
-    end
-  end
   local priceDeltaPct = oldEventPrice > 0 and math.abs(newPrice / oldEventPrice - 1) * 100 or 0
   local shouldLog = not sameEpisode or old.lastEventStage ~= incoming.stage or scoreDelta >= 8 or priceDeltaPct >= 1
   incoming.firstSeenMs = firstSeen
@@ -326,15 +306,16 @@ for i = 1, count do
   incoming.lastEventScore = shouldLog and tonumber(incoming.score or 0) or (old and tonumber(old.lastEventScore or old.score or 0) or tonumber(incoming.score or 0))
   incoming.lastEventPrice = shouldLog and newPrice or (old and tonumber(old.lastEventPrice or old.price or 0) or newPrice)
   incoming.lastEventStage = shouldLog and incoming.stage or (old and old.lastEventStage or incoming.stage)
+  local pendingEvents = old and old.pendingEvents or {}
   if shouldLog then
-    incoming.evaluation = {}
-    redis.call("HSET", evaluationKey, symbol .. ":" .. tostring(now), cjson.encode({
+    local eventId = symbol .. ":" .. tostring(now)
+    table.insert(pendingEvents, eventId)
+    redis.call("HSET", evaluationKey, eventId, cjson.encode({
       symbol = symbol, detectedAt = now, detectedPrice = newPrice,
       score = tonumber(incoming.score or 0), stage = incoming.stage
     }))
-  else
-    incoming.evaluation = old and old.evaluation or {}
   end
+  incoming.pendingEvents = pendingEvents
   redis.call("HSET", latestKey, symbol, cjson.encode(incoming))
   if shouldLog then
     local event = {}
@@ -361,26 +342,34 @@ for i = 1, priceCount do
   local rawLatest = redis.call("HGET", latestKey, symbol)
   if rawLatest and price > 0 then
     local latest = cjson.decode(rawLatest)
-    local detectedAt = tonumber(latest.lastEventMs or 0)
-    local detectedPrice = tonumber(latest.lastEventPrice or latest.price or 0)
-    if detectedAt > 0 and detectedPrice > 0 then
-      local eventId = symbol .. ":" .. tostring(detectedAt)
+    local pending = latest.pendingEvents or {}
+    local remaining = {}
+    for _, eventId in ipairs(pending) do
       local rawEvaluation = redis.call("HGET", evaluationKey, eventId)
       if rawEvaluation then
         local evaluation = cjson.decode(rawEvaluation)
-        for _, horizon in ipairs(horizons) do
-          local label = horizon[1]
-          if now - detectedAt >= horizon[2] and evaluation[label] == nil then
-            local change = (price / detectedPrice - 1) * 100
-            evaluation[label] = change
-            redis.call("HINCRBY", evaluationKey, label .. "_count", 1)
-            if change > 0 then redis.call("HINCRBY", evaluationKey, label .. "_positive", 1) end
-            redis.call("HINCRBYFLOAT", evaluationKey, label .. "_sum", change)
+        local detectedAt = tonumber(evaluation.detectedAt or 0)
+        local detectedPrice = tonumber(evaluation.detectedPrice or 0)
+        local complete = true
+        if detectedAt > 0 and detectedPrice > 0 then
+          for _, horizon in ipairs(horizons) do
+            local label = horizon[1]
+            if now - detectedAt >= horizon[2] and evaluation[label] == nil then
+              local change = (price / detectedPrice - 1) * 100
+              evaluation[label] = change
+              redis.call("HINCRBY", evaluationKey, label .. "_count", 1)
+              if change > 0 then redis.call("HINCRBY", evaluationKey, label .. "_positive", 1) end
+              redis.call("HINCRBYFLOAT", evaluationKey, label .. "_sum", change)
+            end
+            if evaluation[label] == nil then complete = false end
           end
+          redis.call("HSET", evaluationKey, eventId, cjson.encode(evaluation))
+          if not complete then table.insert(remaining, eventId) end
         end
-        redis.call("HSET", evaluationKey, eventId, cjson.encode(evaluation))
       end
     end
+    latest.pendingEvents = remaining
+    redis.call("HSET", latestKey, symbol, cjson.encode(latest))
   end
 end
 redis.call("EXPIRE", latestKey, ttl)
