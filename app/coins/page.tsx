@@ -18,6 +18,7 @@ type BaselineStats = { count: number; score: number; relativeVolume1m: number | 
 type ScanResult = { checkedAt: string; source: string; universeSize: number; eligibleMarketCount?: number; rotationOffset?: number; scannedCount: number; requestedCount?: number; unavailableCount?: number; currentCandidateCount?: number; totalCandidateCount?: number; hiddenCandidateCount?: number; candidates: Candidate[]; baselineSamples?: BaselineSample[]; limitations: string[]; error?: string; socialFeedCount?: number };
 type HistoryItem = { id: string; checkedAt: string; count: number; top: string[] };
 type ServerEvent = { symbol: string; price: number; score: number; stage: Candidate["stage"]; firstSeenAt: string; lastSeenAt: string; eventAt: string; signals: string[] };
+type EvaluationSummary = Record<"m15" | "m30" | "h1" | "h3", { samples: number; positive: number; winRate: number | null; averageReturn: number | null }>;
 type SavedCandidate = Candidate & { firstSeen: string; lastSeen: string };
 const DETECTIONS_KEY = "trading180-coin-detections";
 const HISTORY_KEY = "trading180-coin-scan-history";
@@ -41,6 +42,7 @@ export default function CoinSearchPage() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [detections, setDetections] = useState<SavedCandidate[]>([]);
   const [serverEvents, setServerEvents] = useState<ServerEvent[]>([]);
+  const [evaluation, setEvaluation] = useState<EvaluationSummary | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
@@ -51,7 +53,7 @@ export default function CoinSearchPage() {
   const baselineFetchedAt = useRef(0);
 
   useEffect(() => {
-    void fetch("/api/coins/events?limit=80", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(data => { if (data?.events) setServerEvents(data.events as ServerEvent[]); }).catch(() => {});
+    void fetch("/api/coins/events?limit=80", { cache: "no-store" }).then(r => r.ok ? r.json() : null).then(data => { if (data?.events) setServerEvents(data.events as ServerEvent[]); if (data?.evaluation) setEvaluation(data.evaluation as EvaluationSummary); }).catch(() => {});
     try {
       const saved = localStorage.getItem(HISTORY_KEY);
       if (saved) setHistory(JSON.parse(saved));
@@ -106,7 +108,7 @@ export default function CoinSearchPage() {
         await fetch("/api/coins/events", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ checkedAt: data.checkedAt, events: data.candidates.map(candidate => ({
+          body: JSON.stringify({ checkedAt: data.checkedAt, prices: data.priceSnapshots ?? [], events: data.candidates.map(candidate => ({
             symbol: candidate.symbol, price: candidate.price, score: candidate.score, stage: candidate.stage,
             signals: candidate.signals, change3h: candidate.change3h, change6h: candidate.change6h,
             volumeRatio1m: candidate.volumeRatio1m, volumeRatio5m: candidate.volumeRatio5m,
@@ -117,8 +119,9 @@ export default function CoinSearchPage() {
         });
         const journalResponse = await fetch("/api/coins/events?limit=80", { cache: "no-store" });
         if (journalResponse.ok) {
-          const journalData = await journalResponse.json() as { events?: ServerEvent[] };
+          const journalData = await journalResponse.json() as { events?: ServerEvent[]; evaluation?: EvaluationSummary };
           setServerEvents(journalData.events ?? []);
+          if (journalData.evaluation) setEvaluation(journalData.evaluation);
         }
       } catch { /* local scan results remain available if the journal is temporarily unavailable */ }
       const currentCandidates = data.candidates.map(candidate => {
@@ -174,6 +177,17 @@ export default function CoinSearchPage() {
           <div><div className="eyebrow">ИСТОРИЯ ОБНАРУЖЕНИЙ · ХРАНЕНИЕ 35 ДНЕЙ</div><h2>Что сканер заметил первым</h2><p>Показываем новые обнаружения и существенные изменения, а не каждое повторное сканирование.</p></div>
           <div className="journal-count"><b>{serverEvents.length}</b><span>последних событий</span></div>
         </div>
+        {evaluation && <div className="scanner-evaluation-grid">
+          {(["m15", "m30", "h1", "h3"] as const).map((period, index) => {
+            const item = evaluation[period];
+            const label = ["15 мин", "30 мин", "1 час", "3 часа"][index];
+            return <div className="scanner-evaluation-item" key={period}>
+              <span>{label} после обнаружения</span>
+              <b>{item.winRate === null ? "Сбор данных" : `${item.winRate.toFixed(0)}% в плюс`}</b>
+              <small>{item.samples} сигналов · средний результат {item.averageReturn === null ? "—" : `${item.averageReturn > 0 ? "+" : ""}${item.averageReturn.toFixed(2)}%`}</small>
+            </div>;
+          })}
+        </div>}
         {serverEvents.length > 0 ? <div className="scanner-journal-list">{serverEvents.slice(0, 6).map(event => <div className="scanner-journal-item" key={event.symbol + "-" + event.eventAt}>
           <div className="journal-coin"><b>{event.symbol.replace("USDT", "")}</b><span>{event.score}/100</span></div>
           <div className="journal-stage">{stageLabel(event.stage)}</div>
