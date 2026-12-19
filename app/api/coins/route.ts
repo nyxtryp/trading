@@ -214,9 +214,9 @@ export async function GET(request?: Request) {
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`, 12000, 2),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`, 12000, 2),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`, 12000, 2),
-        getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2).catch(() => []),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`, 12000, 2, 900),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`, 12000, 2, 900),
+        getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2, 300).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
       processedCount++;
