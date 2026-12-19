@@ -244,7 +244,7 @@ export async function getBaselineSummary() {
   let oldest: number | null = null;
   let newest: number | null = null;
   do {
-    const [nextCursor, entries] = await redis.hscan<string>(KEY, cursor, { count: 25 });
+    const [nextCursor, entries] = await redis.hscan(KEY, cursor, { count: 25 });
     cursor = String(nextCursor);
     for (let index = 0; index + 1 < entries.length; index += 2) {
       const raw = entries[index + 1];
