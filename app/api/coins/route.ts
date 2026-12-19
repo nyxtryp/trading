@@ -23,9 +23,21 @@ const API = "https://fapi.binance.com";
 const DEX = "https://api.dexscreener.com";
 const number = (v: unknown) => Number(v ?? 0);
 const round = (v: number, digits = 2) => Number(v.toFixed(digits));
+class MarketHttpError extends Error {
+  constructor(public status: number, public retryAfterMs = 0, path = "") {
+    super(`HTTP ${status} for ${path.split("?")[0]}`);
+    this.name = "MarketHttpError";
+  }
+}
 async function getJson<T>(base: string, path: string, timeout = 12000): Promise<T> {
   const response = await fetch(base + path, { cache: "no-store", signal: AbortSignal.timeout(timeout) });
-  if (!response.ok) throw new Error(`HTTP ${response.status} for ${path.split("?")[0]}`);
+  if (!response.ok) {
+    const retryHeader = response.headers.get("retry-after");
+    const retrySeconds = retryHeader ? Number(retryHeader) : NaN;
+    const retryDate = retryHeader && !Number.isFinite(retrySeconds) ? Date.parse(retryHeader) - Date.now() : 0;
+    const retryAfterMs = Number.isFinite(retrySeconds) ? retrySeconds * 1000 : Math.max(0, retryDate || 0);
+    throw new MarketHttpError(response.status, retryAfterMs, path);
+  }
   return response.json() as Promise<T>;
 }
 async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, attempts = 3): Promise<T> {
@@ -35,8 +47,13 @@ async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, 
       return await getJson<T>(base, path, timeout);
     } catch (error) {
       lastError = error;
+      // Binance 418 is an IP ban and 429 is a rate limit. Retrying either
+      // immediately increases pressure and can extend the ban window.
+      if (error instanceof MarketHttpError && (error.status === 418 || error.status === 429 || error.status < 500)) throw error;
       if (attempt + 1 < attempts) {
-        await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        const serverDelay = error instanceof MarketHttpError ? error.retryAfterMs : 0;
+        const delay = Math.min(10000, Math.max(serverDelay, 500 * (2 ** attempt)));
+        await new Promise(resolve => setTimeout(resolve, delay));
       }
     }
   }
