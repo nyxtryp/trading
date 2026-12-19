@@ -298,6 +298,26 @@ for i = 1, count do
   local scoreDelta = old and math.abs(tonumber(incoming.score or 0) - tonumber(old.lastEventScore or old.score or 0)) or 0
   local oldEventPrice = old and tonumber(old.lastEventPrice or old.price or 0) or 0
   local newPrice = tonumber(incoming.price or 0)
+  -- Finalize the previous signal before a material change starts a new event.
+  if old and tonumber(old.lastEventMs or 0) > 0 and oldEventPrice > 0 then
+    local oldAt = tonumber(old.lastEventMs)
+    local oldId = symbol .. ":" .. tostring(oldAt)
+    local rawOldEvaluation = redis.call("HGET", evaluationKey, oldId)
+    if rawOldEvaluation then
+      local oldEvaluation = cjson.decode(rawOldEvaluation)
+      for _, horizon in ipairs({{"m15", 900000}, {"m30", 1800000}, {"h1", 3600000}, {"h3", 10800000}}) do
+        local label = horizon[1]
+        if now - oldAt >= horizon[2] and oldEvaluation[label] == nil then
+          local change = (newPrice / oldEventPrice - 1) * 100
+          oldEvaluation[label] = change
+          redis.call("HINCRBY", evaluationKey, label .. "_count", 1)
+          if change > 0 then redis.call("HINCRBY", evaluationKey, label .. "_positive", 1) end
+          redis.call("HINCRBYFLOAT", evaluationKey, label .. "_sum", change)
+        end
+      end
+      redis.call("HSET", evaluationKey, oldId, cjson.encode(oldEvaluation))
+    end
+  end
   local priceDeltaPct = oldEventPrice > 0 and math.abs(newPrice / oldEventPrice - 1) * 100 or 0
   local shouldLog = not sameEpisode or old.lastEventStage ~= incoming.stage or scoreDelta >= 8 or priceDeltaPct >= 1
   incoming.firstSeenMs = firstSeen
