@@ -18,10 +18,21 @@ export async function POST(request: Request) {
     if (!response.ok) throw new Error(`Market scan failed: HTTP ${response.status}`);
     const data = await response.json() as { checkedAt: string; baselineSamples?: BaselineSample[]; candidates?: ScannerEventInput[] };
     if (!data.baselineSamples?.length) throw new Error("Market scan returned no baseline samples");
-    const saved = await saveBaselineSamples(data.baselineSamples, data.checkedAt);
-    const journal = await saveScannerEvents(data.candidates ?? [], data.checkedAt);
-    console.log("Coin baseline collection completed", { checkedAt: data.checkedAt, ...saved, ...journal });
-    return NextResponse.json({ ok: true, checkedAt: data.checkedAt, ...saved, ...journal });
+    // Persist the event journal even if baseline storage is temporarily degraded.
+    const [baselineResult, journalResult] = await Promise.allSettled([
+      saveBaselineSamples(data.baselineSamples, data.checkedAt),
+      saveScannerEvents(data.candidates ?? [], data.checkedAt),
+    ]);
+    const saved = baselineResult.status === "fulfilled" ? baselineResult.value : null;
+    const journal = journalResult.status === "fulfilled" ? journalResult.value : null;
+    if (baselineResult.status === "rejected") console.error("Coin baseline save failed", baselineResult.reason);
+    if (journalResult.status === "rejected") console.error("Coin event journal save failed", journalResult.reason);
+    const ok = Boolean(saved && journal);
+    console.log("Coin collection completed", { checkedAt: data.checkedAt, baselineOk: Boolean(saved), journalOk: Boolean(journal), ...(saved ?? {}), ...(journal ?? {}) });
+    return NextResponse.json({
+      ok, checkedAt: data.checkedAt, baselineOk: Boolean(saved), journalOk: Boolean(journal),
+      ...(saved ?? {}), ...(journal ?? {}),
+    }, { status: ok ? 200 : 207 });
   } catch (error) {
     console.error("Coin baseline collection failed", error);
     return NextResponse.json({ error: error instanceof Error ? error.message : "Collection failed" }, { status: 502 });
