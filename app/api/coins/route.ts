@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { calculateBaselineStats, type BaselineSample } from "@/lib/coins/baseline";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -16,6 +17,7 @@ type Candidate = {
   stage: "early" | "pre-pump" | "impulse" | "pullback" | "extended" | "bearish" | "absorption";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
   extension15m: number; social: SocialSignal;
+  personalBaselineScore?: number; baselineSamples?: number; relativeVolume1m?: number | null; relativeVolume5m?: number | null; relativeVolume15m?: number | null; baselineSignals?: string[];
 };
 type Ticker = { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string };
 type ExchangeSymbol = { symbol: string; quoteAsset: string; contractType: string; status: string; onboardDate?: number };
@@ -265,7 +267,23 @@ export async function GET(request?: Request) {
       const largeBuyActivity = largeTradeCount >= 2 && largeTradeVolumeRatio >= 0.12 && largeBuyShare >= 0.62;
       return { ...item, largeTradeCount, largeTradeVolumeRatio, largeBuyShare, largeTradeSampled: Boolean(trades?.sampled), anomaly: item.anomaly || largeBuyActivity };
     });
-    const candidates: Candidate[] = withOi.filter(item => item.anomaly).map(item => {
+    // The per-coin baseline must participate in discovery, not merely add a
+    // cosmetic bonus to candidates that already passed global thresholds.
+    const baselineInput: BaselineSample[] = withOi.map(item => ({
+      symbol: item.symbol, volume1m: item.v1, volume5m: item.v5, volume15m: item.v15,
+      sustainedVolume: item.sustainedVolumeRatio, oiChange1h: item.oiChange1h,
+      takerBuyRatio: item.takerBuyRatio, change1h: item.change1h,
+    }));
+    const baselineStats = await calculateBaselineStats(baselineInput, checkedAt).catch(error => {
+      console.error("Personal baseline lookup failed", error);
+      return {};
+    });
+    const withBaseline = withOi.map(item => {
+      const stats = baselineStats[item.symbol];
+      const baselineDetected = Boolean(stats && stats.count >= 24 && stats.score >= 4);
+      return { ...item, baselineStats: stats, anomaly: item.anomaly || baselineDetected };
+    });
+    const candidates: Candidate[] = withBaseline.filter(item => item.anomaly).map(item => {
       const bearishPressure = item.change1m <= -1.2 || item.change5m <= -1.8 ||
         (item.change1m <= -0.45 && item.takerBuyRatio < 0.44) ||
         (item.change5m <= -0.8 && item.takerBuyRatio < 0.46) ||
@@ -283,6 +301,8 @@ export async function GET(request?: Request) {
       const absorption = !bearish && !pullback && strongActivity && buyerDominance && weakPriceResponse &&
         (item.oiChange1h === null || item.oiChange1h <= 0.35);
       const signals: string[] = [];
+      const personalSignals = item.baselineStats?.signals ?? [];
+      if (personalSignals.length) signals.push(...personalSignals.map(signal => `Личная норма: ${signal}`));
       if (item.v1 >= 1.6) signals.push(`Объём 1m: ${round(item.v1, 1)}× от медианы часа`);
       if (item.v5 >= 1.4) signals.push(`Объём 5m: ${round(item.v5, 1)}× от медианы трёх часов`);
       if (item.v15 >= 1.35) signals.push(`Объём 15m: ${round(item.v15, 1)}× от медианы 4.5 часов`);
@@ -318,7 +338,8 @@ export async function GET(request?: Request) {
       const prePump = !extended && (item.multiHourTrend || item.nearResistance || item.nearSupport || item.sustainedVolumeRatio >= 1.2 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05)) && (item.multiHourTrend || (item.oiChange1h ?? 0) >= 0.4 || item.compression1h <= 0.5 && item.compression4h <= 0.5 || item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 || (item.change3h >= 0.5 && item.change1h > 0.1 && item.change15m > 0.05));
       const stage: Candidate["stage"] = bearish ? "bearish" : pullback ? "pullback" : extended ? "extended" : absorption ? "absorption" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
       const stagePenalty = stage === "extended" ? 24 : stage === "bearish" ? 28 : stage === "pullback" ? 10 : stage === "absorption" ? 5 : stage === "impulse" ? 5 : 0;
-      const score = Math.max(0, Math.min(100, baseScore - fundingPenalty - stagePenalty));
+      const personalBaselineScore = item.baselineStats?.score ?? 0;
+      const score = Math.max(0, Math.min(100, baseScore + personalBaselineScore - fundingPenalty - stagePenalty));
       const structure = absorption ? "Объём есть, цена не реагирует" : item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : item.compression1h <= 0.5 && item.compression4h <= 0.5 ? "Сжатие перед возможным движением" : "Ранняя аномалия";
       const stop = Math.min(item.price * 0.99, item.support > 0 && item.support < item.price ? item.support * 0.997 : item.price * 0.99);
       return {
@@ -337,6 +358,11 @@ export async function GET(request?: Request) {
           "1m": item.change1m > 0 ? "Рост" : "Слабость/снижение",
         },
         extension15m: round(item.change15m), social: item.social,
+        personalBaselineScore, baselineSamples: item.baselineStats?.count ?? 0,
+        relativeVolume1m: item.baselineStats?.relativeVolume1m ?? null,
+        relativeVolume5m: item.baselineStats?.relativeVolume5m ?? null,
+        relativeVolume15m: item.baselineStats?.relativeVolume15m ?? null,
+        baselineSignals: personalSignals,
       };
     });
     candidates.sort((a, b) => b.score - a.score);
