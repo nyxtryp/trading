@@ -6,7 +6,7 @@ export const maxDuration = 60;
 
 type Kline = (string | number)[];
 type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
-type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; higherLows: boolean; lowRightGreen: boolean; highRightRed: boolean };
+type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; higherLows: boolean; lowPivotGreen: boolean; lowRightGreen: boolean; highPivotRed: boolean; highRightRed: boolean; lowRejectionWick: boolean; highRejectionWick: boolean };
 type FractalMap = { "1m": FractalPoint; "5m": FractalPoint; "15m": FractalPoint; "1h": FractalPoint; "4h": FractalPoint; "1d": FractalPoint };
 type Candidate = {
   symbol: string; price: number; change24h: number; change3h: number; change6h: number; quoteVolume24h: number;
@@ -68,37 +68,32 @@ async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, 
 }
 function closedCandles(data: Kline[]) { return data.slice(0, -1); }
 function findFractals(data: Kline[]): FractalPoint {
-  // Three-candle Bill Williams fractal: one candle left, the pivot, one
-  // fully closed candle right. The still-forming Binance candle is excluded.
+  // Three-candle pivot, confirmed only after the right candle closes.
+  // Candle colors and wick size grade quality; they never gate geometry.
   const candles = closedCandles(data);
-  const highs: { price: number; index: number; rightRed: boolean }[] = [];
-  const lows: { price: number; index: number; rightGreen: boolean }[] = [];
+  const highs: { price: number; index: number; pivotRed: boolean; rightRed: boolean; rejectionWick: boolean }[] = [];
+  const lows: { price: number; index: number; pivotGreen: boolean; rightGreen: boolean; rejectionWick: boolean }[] = [];
   for (let i = 1; i < candles.length - 1; i++) {
-    const high = number(candles[i][2]);
-    const low = number(candles[i][3]);
-    const leftHigh = number(candles[i - 1][2]);
-    const rightHigh = number(candles[i + 1][2]);
-    const leftLow = number(candles[i - 1][3]);
-    const rightLow = number(candles[i + 1][3]);
-    const rightOpen = number(candles[i + 1][1]);
-    const rightClose = number(candles[i + 1][4]);
-    if (high > 0 && high > leftHigh && high > rightHigh) {
-      highs.push({ price: high, index: i, rightRed: rightClose < rightOpen });
-    }
-    if (low > 0 && low < leftLow && low < rightLow) {
-      lows.push({ price: low, index: i, rightGreen: rightClose > rightOpen });
-    }
+    const pivot = candles[i], right = candles[i + 1];
+    const open = number(pivot[1]), high = number(pivot[2]), low = number(pivot[3]), close = number(pivot[4]);
+    const leftHigh = number(candles[i - 1][2]), rightHigh = number(right[2]);
+    const leftLow = number(candles[i - 1][3]), rightLow = number(right[3]);
+    const rightOpen = number(right[1]), rightClose = number(right[4]);
+    const range = high - low;
+    const upperWickRatio = range > 0 ? (high - Math.max(open, close)) / range : 0;
+    const lowerWickRatio = range > 0 ? (Math.min(open, close) - low) / range : 0;
+    if (high > 0 && high > leftHigh && high > rightHigh) highs.push({ price: high, index: i, pivotRed: close < open, rightRed: rightClose < rightOpen, rejectionWick: upperWickRatio >= 0.35 });
+    if (low > 0 && low < leftLow && low < rightLow) lows.push({ price: low, index: i, pivotGreen: close > open, rightGreen: rightClose > rightOpen, rejectionWick: lowerWickRatio >= 0.35 });
   }
-  const latestHigh = highs.at(-1) ?? null;
-  const latestLow = lows.at(-1) ?? null;
-  const previousLow = lows.at(-2) ?? null;
+  const latestHigh = highs.at(-1) ?? null, latestLow = lows.at(-1) ?? null, previousLow = lows.at(-2) ?? null;
   return {
     high: latestHigh?.price ?? null, low: latestLow?.price ?? null,
     highAge: latestHigh ? candles.length - 1 - latestHigh.index : null,
     lowAge: latestLow ? candles.length - 1 - latestLow.index : null,
     higherLows: Boolean(latestLow && previousLow && latestLow.price > previousLow.price),
-    lowRightGreen: latestLow?.rightGreen ?? false,
-    highRightRed: latestHigh?.rightRed ?? false,
+    lowPivotGreen: latestLow?.pivotGreen ?? false, lowRightGreen: latestLow?.rightGreen ?? false,
+    highPivotRed: latestHigh?.pivotRed ?? false, highRightRed: latestHigh?.rightRed ?? false,
+    lowRejectionWick: latestLow?.rejectionWick ?? false, highRejectionWick: latestHigh?.rejectionWick ?? false,
   };
 }
 function median(values: number[]) {
@@ -278,10 +273,12 @@ export async function GET(request: Request) {
       const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 1 && f.lowAge <= 3 && price >= f.low! && price <= f.low! * 1.08);
       const freshFractalTimeframes = freshFractalLows.map(([tf]) => tf);
       const greenRightFractalCount = freshFractalLows.filter(([, f]) => f.lowRightGreen).length;
+      const bullishRejectionTimeframes = freshFractalLows.filter(([, f]) => f.lowPivotGreen && f.lowRightGreen && f.lowRejectionWick).map(([tf]) => tf);
+      const bearishRejectionTimeframes = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.high !== null && f.highAge !== null && f.highAge >= 1 && f.highAge <= 3 && f.highPivotRed && f.highRightRed && f.highRejectionWick).map(([tf]) => tf);
       const fractalReversal = freshFractalLows.length > 0;
       const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
       const fractalSetup = fractalReversal || (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
-      const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(6, 3 + freshFractalLows.length) + Math.min(3, greenRightFractalCount * 1.5) + (change5m > 0 ? 1 : 0) + (takerBuyRatio >= 0.53 ? 1 : 0) : 0));
+      const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(5, 2 + freshFractalLows.length) + Math.min(2, greenRightFractalCount) + Math.min(5, bullishRejectionTimeframes.length * 2.5) + (change5m > 0 ? 1 : 0) + (takerBuyRatio >= 0.53 ? 1 : 0) : 0));
       const closed5 = closedCandles(m5);
       const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
@@ -299,7 +296,7 @@ export async function GET(request: Request) {
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
         sustainedRise || smoothTrend || steadyRise || multiHourTrend || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
-      return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, fractalReversal, freshFractalTimeframes, multiHourTrend };
+      return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, fractalReversal, freshFractalTimeframes, bullishRejectionTimeframes, bearishRejectionTimeframes, multiHourTrend };
     });
     const marketRows = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     const tradePriority = (item: (typeof marketRows)[number]) =>
@@ -360,7 +357,8 @@ export async function GET(request: Request) {
         (item.oiChange1h === null || item.oiChange1h <= 0.35);
       const signals: string[] = [];
       if (item.fractalSetup) signals.push("Фрактальная структура: возможное основание/поджатие к подтверждённому уровню на нескольких таймфреймах");
-      if (item.fractalReversal) signals.push(`Свежий LOW-фрактал (3 свечи) на ТФ: ${item.freshFractalTimeframes.join(", ")}. Правая свеча зелёная на ${item.freshFractalTimeframes.filter(tf => item.fractals[tf as keyof FractalMap].lowRightGreen).join(", ") || "нет ТФ"}; цвет усиливает оценку, но не является условием фрактала.`);
+      if (item.fractalReversal) signals.push(`Свежий LOW-фрактал (3 свечи) на ТФ: ${item.freshFractalTimeframes.join(", ")}. Полная бычья реакция (нижний фитиль ≥35% диапазона + средняя и правая свечи зелёные): ${item.bullishRejectionTimeframes.join(", ") || "не подтверждена"}.`);
+      if (item.bearishRejectionTimeframes.length) signals.push(`Отбой от верхнего фрактала (верхний фитиль ≥35% диапазона + средняя и правая свечи красные): ${item.bearishRejectionTimeframes.join(", ")} — учитывать как сопротивление для LONG.`);
       if (item.fractals["15m"].higherLows || item.fractals["1h"].higherLows) signals.push("Фрактальные минимумы повышаются на 15m/1h — структура покупателей улучшается");
       if (item.fractals["5m"].high !== null && item.price > item.fractals["5m"].high) signals.push("Цена выше последнего подтверждённого фрактального максимума 5m");
       const personalSignals = item.baselineStats?.signals ?? [];
@@ -438,7 +436,7 @@ export async function GET(request: Request) {
           "5m": item.change5m > 0 ? "Рост" : "Слабость/снижение",
           "1m": item.change1m > 0 ? "Рост" : "Слабость/снижение",
         },
-        extension15m: round(item.change15m), social: item.social, fractals: item.fractals, fractalSetup: item.fractalSetup, fractalScore: item.fractalScore, fractalReversal: item.fractalReversal, freshFractalTimeframes: item.freshFractalTimeframes,
+        extension15m: round(item.change15m), social: item.social, fractals: item.fractals, fractalSetup: item.fractalSetup, fractalScore: item.fractalScore, fractalReversal: item.fractalReversal, freshFractalTimeframes: item.freshFractalTimeframes, bullishRejectionTimeframes: item.bullishRejectionTimeframes, bearishRejectionTimeframes: item.bearishRejectionTimeframes,
         personalBaselineScore, baselineSamples: item.baselineStats?.count ?? 0,
         relativeVolume1m: item.baselineStats?.relativeVolume1m ?? null,
         relativeVolume5m: item.baselineStats?.relativeVolume5m ?? null,
