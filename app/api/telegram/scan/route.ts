@@ -171,6 +171,15 @@ async function sendTelegram(message: string, image: Uint8Array): Promise<string[
   return failed;
 }
 
+async function sendTelegramWithFallback(message: string, image: Uint8Array): Promise<{ failures: string[]; textFallback: boolean }> {
+  try {
+    return { failures: await sendTelegram(message, image), textFallback: false };
+  } catch {
+    // If Telegram rejects the photo, retry the same alert as plain text.
+    return { failures: await sendTelegramText(message), textFallback: true };
+  }
+}
+
 export async function POST() {
   const scanStartedAt = new Date();
   const deliveryDiagnostics: { symbol: string; timeframe: Interval; type: "LOW" | "HIGH"; confirmedAt: string; sendStartedAt: string; sentAt: string; delayMs: number }[] = [];
@@ -309,12 +318,13 @@ export async function POST() {
         } catch (error) {
           renderError = error instanceof Error ? error.message : "PNG render failed";
         }
-        const recipientFailures = chartImage
-          ? await sendTelegram(message, chartImage)
-          : await sendTelegramText(message);
-        if (renderError) {
+        const delivery = chartImage
+          ? await sendTelegramWithFallback(message, chartImage)
+          : { failures: await sendTelegramText(message), textFallback: true };
+        const recipientFailures = delivery.failures;
+        if (renderError || delivery.textFallback) {
           imageFallbacks++;
-          errors.push("PNG unavailable for " + signal.symbol + " " + signal.timeframe + "; text alert sent instead: " + renderError);
+          errors.push("PNG unavailable for " + signal.symbol + " " + signal.timeframe + "; text alert sent instead" + (renderError ? ": " + renderError : " (Telegram rejected the photo)"));
         }
         const sentAt = new Date();
         if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
