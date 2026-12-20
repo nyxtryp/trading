@@ -7,7 +7,7 @@ export const maxDuration = 60;
 type Kline = (string | number)[];
 type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
 type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; higherLows: boolean };
-type FractalMap = { "1m": FractalPoint; "5m": FractalPoint; "15m": FractalPoint; "1h": FractalPoint; "4h": FractalPoint };
+type FractalMap = { "1m": FractalPoint; "5m": FractalPoint; "15m": FractalPoint; "1h": FractalPoint; "4h": FractalPoint; "1d": FractalPoint };
 type Candidate = {
   symbol: string; price: number; change24h: number; change3h: number; change6h: number; quoteVolume24h: number;
   volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number; sustainedVolumeRatio: number;
@@ -236,7 +236,7 @@ export async function GET(request: Request) {
     let processedCount = 0;
     const raw = await pool(universe, 6, async ticker => {
       const symbol = ticker.symbol;
-      const [m1, m5, m15, h1, h4, oi] = await Promise.all([
+      const [m1, m5, m15, h1, h4, d1, oi] = await Promise.all([
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2, 60),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2, 300),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=700`, 12000, 2, 900),
@@ -255,15 +255,15 @@ export async function GET(request: Request) {
       const takerBuyRatio = aggregateBuyRatio(m5), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
       const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0 ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
-      const fractals: FractalMap = { "1m": findFractals(m1), "5m": findFractals(m5), "15m": findFractals(m15), "1h": findFractals(h1), "4h": findFractals(h4) };
-      const fractalSupport = [fractals["5m"].low, fractals["15m"].low, fractals["1h"].low, fractals["4h"].low].filter((x): x is number => x !== null && x < price);
-      const fractalResistance = [fractals["5m"].high, fractals["15m"].high, fractals["1h"].high, fractals["4h"].high].filter((x): x is number => x !== null && x > price);
+      const fractals: FractalMap = { "1m": findFractals(m1), "5m": findFractals(m5), "15m": findFractals(m15), "1h": findFractals(h1), "4h": findFractals(h4), "1d": findFractals(d1) };
+      const fractalSupport = [fractals["1m"].low, fractals["5m"].low, fractals["15m"].low, fractals["1h"].low, fractals["4h"].low, fractals["1d"].low].filter((x): x is number => x !== null && x < price);
+      const fractalResistance = [fractals["1m"].high, fractals["5m"].high, fractals["15m"].high, fractals["1h"].high, fractals["4h"].high, fractals["1d"].high].filter((x): x is number => x !== null && x > price);
       const nearFractalSupport = fractalSupport.some(level => price <= level * 1.018);
       const nearFractalResistance = fractalResistance.some(level => price >= level * 0.982);
-      const risingFractalStructure = [fractals["5m"], fractals["15m"], fractals["1h"]].filter(x => x.higherLows).length >= 2;
+      const risingFractalStructure = [fractals["1m"], fractals["5m"], fractals["15m"], fractals["1h"], fractals["4h"], fractals["1d"]].filter(x => x.higherLows).length >= 2;\n      const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 2 && f.lowAge <= 5 && price >= f.low! * 1.003 && price <= f.low! * 1.08);\n      const freshFractalTimeframes = freshFractalLows.map(([tf]) => tf);\n      const fractalReversal = freshFractalLows.length > 0 && (change5m > 0 || change15m > 0 || takerBuyRatio >= 0.50);
       const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
-      const fractalSetup = (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
-      const fractalScore = Math.min(12, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0));
+      const fractalSetup = fractalReversal || (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
+      const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(8, 4 + freshFractalLows.length) : 0));
       const closed5 = closedCandles(m5);
       const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
@@ -281,7 +281,7 @@ export async function GET(request: Request) {
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
         sustainedRise || smoothTrend || steadyRise || multiHourTrend || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
-      return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, multiHourTrend };
+      return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, fractalReversal, freshFractalTimeframes, multiHourTrend };
     });
     const marketRows = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     const tradePriority = (item: (typeof marketRows)[number]) =>
@@ -341,7 +341,7 @@ export async function GET(request: Request) {
       const absorption = !bearish && !pullback && strongActivity && buyerDominance && weakPriceResponse &&
         (item.oiChange1h === null || item.oiChange1h <= 0.35);
       const signals: string[] = [];
-      if (item.fractalSetup) signals.push("Фрактальная структура: возможное основание/поджатие к подтверждённому уровню на нескольких таймфреймах");
+      if (item.fractalSetup) signals.push("Фрактальная структура: возможное основание/поджатие к подтверждённому уровню на нескольких таймфреймах");\n      if (item.fractalReversal) signals.push(`Свежий подтверждённый фрактал LOW и отскок на ТФ: ${item.freshFractalTimeframes.join(", ")}. Ранний разворотный сценарий — проверять удержание и покупателей.`);
       if (item.fractals["15m"].higherLows || item.fractals["1h"].higherLows) signals.push("Фрактальные минимумы повышаются на 15m/1h — структура покупателей улучшается");
       if (item.fractals["5m"].high !== null && item.price > item.fractals["5m"].high) signals.push("Цена выше последнего подтверждённого фрактального максимума 5m");
       const personalSignals = item.baselineStats?.signals ?? [];
@@ -419,7 +419,7 @@ export async function GET(request: Request) {
           "5m": item.change5m > 0 ? "Рост" : "Слабость/снижение",
           "1m": item.change1m > 0 ? "Рост" : "Слабость/снижение",
         },
-        extension15m: round(item.change15m), social: item.social, fractals: item.fractals, fractalSetup: item.fractalSetup, fractalScore: item.fractalScore,
+        extension15m: round(item.change15m), social: item.social, fractals: item.fractals, fractalSetup: item.fractalSetup, fractalScore: item.fractalScore, fractalReversal: item.fractalReversal, freshFractalTimeframes: item.freshFractalTimeframes,
         personalBaselineScore, baselineSamples: item.baselineStats?.count ?? 0,
         relativeVolume1m: item.baselineStats?.relativeVolume1m ?? null,
         relativeVolume5m: item.baselineStats?.relativeVolume5m ?? null,
