@@ -72,16 +72,16 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
       </div>
       <div style={{ display: "flex", marginTop: 18, gap: 14 }}>
         <div style={{ display: "flex", flexDirection: "column", background: "#111e2e", border: "1px solid #26384d", borderRadius: 10, padding: "10px 16px", flex: 1 }}>
-          <div style={{ color: "#91a5bd", fontSize: 13 }}>УРОВЕНЬ ФРАКТАЛА</div>
-          <div style={{ color: "#f5c451", fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.level)}</div>
+          <div style={{ display: "flex",  color: "#91a5bd", fontSize: 13 }}>УРОВЕНЬ ФРАКТАЛА</div>
+          <div style={{ display: "flex",  color: "#f5c451", fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.level)}</div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", background: "#111e2e", border: "1px solid #26384d", borderRadius: 10, padding: "10px 16px", flex: 1 }}>
-          <div style={{ color: "#91a5bd", fontSize: 13 }}>ТЕКУЩАЯ ЦЕНА</div>
-          <div style={{ color: "#eaf1fa", fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.price)}</div>
+          <div style={{ display: "flex",  color: "#91a5bd", fontSize: 13 }}>ТЕКУЩАЯ ЦЕНА</div>
+          <div style={{ display: "flex",  color: "#eaf1fa", fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.price)}</div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", background: "#111e2e", border: "1px solid #26384d", borderRadius: 10, padding: "10px 16px", flex: 1 }}>
-          <div style={{ color: "#91a5bd", fontSize: 13 }}>ЦЕЛЬ · ПОТЕНЦИАЛ</div>
-          <div style={{ color: accent, fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.target)} · {input.potentialPct.toFixed(2)}%</div>
+          <div style={{ display: "flex",  color: "#91a5bd", fontSize: 13 }}>ЦЕЛЬ · ПОТЕНЦИАЛ</div>
+          <div style={{ display: "flex",  color: accent, fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.target)} · {input.potentialPct.toFixed(2)}%</div>
         </div>
       </div>
       <div style={{ position: "relative", display: "flex", marginTop: 16, height: 420, background: "#0b1726", border: "1px solid #23364b", borderRadius: 12, overflow: "hidden" }}>
