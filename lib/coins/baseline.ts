@@ -45,159 +45,59 @@ const INTERVAL_MS = 15 * 60 * 1000;
 const TTL_SECONDS = 8 * 24 * 60 * 60;
 const redis = Redis.fromEnv();
 
-const SAVE_SCRIPT = `
-local key = KEYS[1]
-local cutoff = tonumber(ARGV[1])
-local bucket = tonumber(ARGV[2])
-local ttl = tonumber(ARGV[3])
-local count = tonumber(ARGV[4])
-local pos = 5
-for i = 1, count do
-  local symbol = ARGV[pos]
-  local row = {
-    bucket,
-    tonumber(ARGV[pos + 1]),
-    tonumber(ARGV[pos + 2]),
-    tonumber(ARGV[pos + 3]),
-    tonumber(ARGV[pos + 4]),
-    tonumber(ARGV[pos + 5]),
-    tonumber(ARGV[pos + 6]),
-    tonumber(ARGV[pos + 7])
-  }
-  local raw = redis.call("HGET", key, symbol)
-  local rows = raw and cjson.decode(raw) or {}
-  local kept = {}
-  for _, old in ipairs(rows) do
-    if tonumber(old[1]) >= cutoff then table.insert(kept, old) end
-  end
-  if #kept == 0 or tonumber(kept[#kept][1]) ~= bucket then
-    table.insert(kept, row)
-  end
-  redis.call("HSET", key, symbol, cjson.encode(kept))
-  pos = pos + 8
-end
-redis.call("EXPIRE", key, ttl)
-return count
-`;
+function median(values: number[]) {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+}
 
-const STATS_SCRIPT = `
-local key = KEYS[1]
-local cutoff = tonumber(ARGV[1])
-local bucket = tonumber(ARGV[2])
-local count = tonumber(ARGV[3])
-local pos = 4
-local result = {}
-local function median(values)
-  table.sort(values)
-  local n = #values
-  if n == 0 then return 0 end
-  if n % 2 == 1 then return values[(n + 1) / 2] end
-  return (values[n / 2] + values[n / 2 + 1]) / 2
-end
-for i = 1, count do
-  local symbol = ARGV[pos]
-  local current = {
-    tonumber(ARGV[pos + 1]),
-    tonumber(ARGV[pos + 2]),
-    tonumber(ARGV[pos + 3]),
-    tonumber(ARGV[pos + 4]),
-    tonumber(ARGV[pos + 5]),
-    tonumber(ARGV[pos + 6]),
-    tonumber(ARGV[pos + 7])
-  }
-  local raw = redis.call("HGET", key, symbol)
-  local rows = raw and cjson.decode(raw) or {}
-  local columns = {{}, {}, {}, {}, {}, {}}
-  for _, row in ipairs(rows) do
-    if tonumber(row[1]) >= cutoff and tonumber(row[1]) < bucket then
-      for col = 1, 4 do table.insert(columns[col], tonumber(row[col + 1])) end
-      if tonumber(row[6]) >= 0 then table.insert(columns[5], tonumber(row[6])) end
-      table.insert(columns[6], tonumber(row[7]))
-    end
-  end
-  local n = #columns[1]
-  local m1 = median(columns[1])
-  local m5 = median(columns[2])
-  local m15 = median(columns[3])
-  local sustained = median(columns[4])
-  local oi = median(columns[5])
-  local buy = median(columns[6])
-  local r1 = m1 > 0 and current[1] / m1 or cjson.null
-  local r5 = m5 > 0 and current[2] / m5 or cjson.null
-  local r15 = m15 > 0 and current[3] / m15 or cjson.null
-  local score = 0
-  local signals = {}
-  if n >= 24 then
-    if m1 > 0 and current[1] / m1 >= 2.2 and current[1] >= 1.5 then
-      score = score + 4
-      table.insert(signals, string.format("Объём 1m в %.1f× выше собственной нормы за %d замеров", current[1] / m1, n))
-    end
-    if m5 > 0 and current[2] / m5 >= 2 and current[2] >= 1.4 then
-      score = score + 5
-      table.insert(signals, string.format("Объём 5m в %.1f× выше собственной нормы", current[2] / m5))
-    end
-    if m15 > 0 and current[3] / m15 >= 1.8 and current[3] >= 1.3 then
-      score = score + 4
-      table.insert(signals, string.format("Объём 15m в %.1f× выше собственной нормы", current[3] / m15))
-    end
-    if sustained > 0 and current[4] >= sustained * 1.8 and current[4] >= 1.2 then
-      score = score + 4
-      table.insert(signals, "Устойчивый разгон объёма необычен для этой монеты")
-    end
-    if current[5] >= math.max(0.8, oi + 0.5) and current[7] > 0 then
-      score = score + 3
-      table.insert(signals, "Приток OI сильнее собственной 7-дневной нормы при росте цены")
-    end
-    if current[6] >= math.max(0.56, buy + 0.04) then
-      score = score + 3
-      table.insert(signals, "Покупательская активность выше собственной нормы")
-    end
-  end
-  result[symbol] = {
-    count = n,
-    score = math.min(20, score),
-    relativeVolume1m = r1,
-    relativeVolume5m = r5,
-    relativeVolume15m = r15,
-    signals = signals
-  }
-  pos = pos + 8
-end
-return cjson.encode(result)
-`;
+function parseRows(raw: unknown): number[][] {
+  if (raw === null || raw === undefined) return [];
+  const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+  return Array.isArray(parsed) ? parsed.filter(Array.isArray) as number[][] : [];
+}
+
+function validSamples(samples: BaselineSample[]) {
+  return samples.filter(sample => /^[A-Z0-9]{2,30}USDT$/.test(sample.symbol));
+}
 
 export async function saveBaselineSamples(samples: BaselineSample[], checkedAt: string) {
   const now = Date.parse(checkedAt);
   if (!Number.isFinite(now) || !samples.length) throw new Error("No valid baseline samples to save");
   const bucket = Math.floor(now / INTERVAL_MS) * INTERVAL_MS;
   const cutoff = now - WINDOW_MS;
-  const args: (string | number)[] = [cutoff, bucket, TTL_SECONDS, 0];
-  for (const sample of samples) {
-    if (!/^[A-Z0-9]{2,30}USDT$/.test(sample.symbol)) continue;
-    args.push(
-      sample.symbol,
-      Number(sample.volume1m.toFixed(3)),
-      Number(sample.volume5m.toFixed(3)),
-      Number(sample.volume15m.toFixed(3)),
-      Number(sample.sustainedVolume.toFixed(3)),
-      sample.oiChange1h === null ? -999 : Number(sample.oiChange1h.toFixed(3)),
-      Number(sample.takerBuyRatio.toFixed(4)),
-      Number(sample.change1h.toFixed(3)),
-    );
+  const valid = validSamples(samples);
+  if (!valid.length) throw new Error("No valid symbols in baseline sample");
+
+  // One HMGET and one HSET per batch, rather than one HGET/HSET pair per symbol.
+  // JSON parsing, trimming and bucket de-duplication run in Node, not Redis Lua.
+  const batchSize = 40;
+  let batches = 0;
+  for (let offset = 0; offset < valid.length; offset += batchSize) {
+    const batch = valid.slice(offset, offset + batchSize);
+    const current = await redis.hmget<Record<string, string>>(KEY, ...batch.map(x => x.symbol));
+    const updates: Record<string, string> = {};
+    for (const sample of batch) {
+      const rows = parseRows(current?.[sample.symbol]).filter(row => Number(row[0]) >= cutoff);
+      const row = [
+        bucket,
+        Number(sample.volume1m.toFixed(3)),
+        Number(sample.volume5m.toFixed(3)),
+        Number(sample.volume15m.toFixed(3)),
+        Number(sample.sustainedVolume.toFixed(3)),
+        sample.oiChange1h === null ? -999 : Number(sample.oiChange1h.toFixed(3)),
+        Number(sample.takerBuyRatio.toFixed(4)),
+        Number(sample.change1h.toFixed(3)),
+      ];
+      if (!rows.length || Number(rows[rows.length - 1][0]) !== bucket) rows.push(row);
+      updates[sample.symbol] = JSON.stringify(rows);
+    }
+    if (Object.keys(updates).length) await redis.hset(KEY, updates);
+    batches++;
   }
-  const count = (args.length - 4) / 8;
-  args[3] = count;
-  if (!count) throw new Error("No valid symbols in baseline sample");
-  // Keep each Lua execution small. The previous single script decoded and rewrote
-  // hundreds of 7-day arrays in one Redis invocation and regularly hit Upstash's
-  // script execution limit.
-  const rows = args.slice(4);
-  const batchSize = 20;
-  for (let offset = 0; offset < rows.length; offset += batchSize * 8) {
-    const batch = rows.slice(offset, offset + batchSize * 8);
-    await redis.eval(SAVE_SCRIPT, [KEY], [cutoff, bucket, TTL_SECONDS, batch.length / 8, ...batch]);
-  }
-  return { symbols: count, batches: Math.ceil(count / batchSize), bucket: new Date(bucket).toISOString() };
+  await redis.expire(KEY, TTL_SECONDS);
+  return { symbols: valid.length, batches, bucket: new Date(bucket).toISOString() };
 }
 
 export async function calculateBaselineStats(samples: BaselineSample[], checkedAt: string): Promise<Record<string, BaselineStats>> {
@@ -205,29 +105,57 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
   if (!Number.isFinite(now)) throw new Error("Invalid checkedAt");
   const bucket = Math.floor(now / INTERVAL_MS) * INTERVAL_MS;
   const cutoff = now - WINDOW_MS;
-  const args: (string | number)[] = [cutoff, bucket, 0];
-  for (const sample of samples) {
-    if (!/^[A-Z0-9]{2,30}USDT$/.test(sample.symbol)) continue;
-    args.push(
-      sample.symbol,
-      Number(sample.volume1m.toFixed(3)),
-      Number(sample.volume5m.toFixed(3)),
-      Number(sample.volume15m.toFixed(3)),
-      Number(sample.sustainedVolume.toFixed(3)),
-      sample.oiChange1h === null ? -999 : Number(sample.oiChange1h.toFixed(3)),
-      Number(sample.takerBuyRatio.toFixed(4)),
-      Number(sample.change1h.toFixed(3)),
-    );
-  }
-  const count = (args.length - 3) / 8;
-  if (!count) return {};
-  const rows = args.slice(3);
+  const valid = validSamples(samples);
   const combined: Record<string, BaselineStats> = {};
-  const batchSize = 20;
-  for (let offset = 0; offset < rows.length; offset += batchSize * 8) {
-    const batch = rows.slice(offset, offset + batchSize * 8);
-    const rawResult: unknown = await redis.eval(STATS_SCRIPT, [KEY], [cutoff, bucket, batch.length / 8, ...batch]);
-    Object.assign(combined, decodeRedisResult<Record<string, BaselineStats>>(rawResult) ?? {});
+  const batchSize = 40;
+
+  for (let offset = 0; offset < valid.length; offset += batchSize) {
+    const batch = valid.slice(offset, offset + batchSize);
+    const stored = await redis.hmget<Record<string, string>>(KEY, ...batch.map(x => x.symbol));
+    for (const sample of batch) {
+      const rows = parseRows(stored?.[sample.symbol]);
+      const history = rows.filter(row => Number(row[0]) >= cutoff && Number(row[0]) < bucket);
+      const columns = Array.from({ length: 6 }, () => [] as number[]);
+      for (const row of history) {
+        for (let col = 0; col < 4; col++) columns[col].push(Number(row[col + 1]) || 0);
+        if (Number(row[5]) >= 0) columns[4].push(Number(row[5]));
+        columns[5].push(Number(row[6]) || 0);
+      }
+      const m1 = median(columns[0]), m5 = median(columns[1]), m15 = median(columns[2]);
+      const sustained = median(columns[3]), oi = median(columns[4]), buy = median(columns[5]);
+      const current = [sample.volume1m, sample.volume5m, sample.volume15m, sample.sustainedVolume,
+        sample.oiChange1h ?? -999, sample.takerBuyRatio, sample.change1h];
+      const n = history.length;
+      const signals: string[] = [];
+      let score = 0;
+      if (n >= 24) {
+        if (m1 > 0 && current[0] / m1 >= 2.2 && current[0] >= 1.5) {
+          score += 4; signals.push(`Объём 1m в ${(current[0] / m1).toFixed(1)}× выше собственной нормы за ${n} замеров`);
+        }
+        if (m5 > 0 && current[1] / m5 >= 2 && current[1] >= 1.4) {
+          score += 5; signals.push(`Объём 5m в ${(current[1] / m5).toFixed(1)}× выше собственной нормы`);
+        }
+        if (m15 > 0 && current[2] / m15 >= 1.8 && current[2] >= 1.3) {
+          score += 4; signals.push(`Объём 15m в ${(current[2] / m15).toFixed(1)}× выше собственной нормы`);
+        }
+        if (sustained > 0 && current[3] >= sustained * 1.8 && current[3] >= 1.2) {
+          score += 4; signals.push("Устойчивый разгон объёма необычен для этой монеты");
+        }
+        if (current[4] >= Math.max(0.8, oi + 0.5) && current[6] > 0) {
+          score += 3; signals.push("Приток OI сильнее собственной 7-дневной нормы при росте цены");
+        }
+        if (current[5] >= Math.max(0.56, buy + 0.04)) {
+          score += 3; signals.push("Покупательская активность выше собственной нормы");
+        }
+      }
+      combined[sample.symbol] = {
+        count: n, score: Math.min(20, score),
+        relativeVolume1m: m1 > 0 ? current[0] / m1 : null,
+        relativeVolume5m: m5 > 0 ? current[1] / m5 : null,
+        relativeVolume15m: m15 > 0 ? current[2] / m15 : null,
+        signals,
+      };
+    }
   }
   return combined;
 }
