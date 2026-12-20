@@ -40,6 +40,8 @@ type Fractal = {
 
 const API = "https://fapi.binance.com";
 const intervals: Interval[] = ["5m", "15m", "1h", "4h", "1d"];
+const intervalMs: Record<Interval, number> = { "5m": 5 * 60_000, "15m": 15 * 60_000, "1h": 60 * 60_000, "4h": 4 * 60 * 60_000, "1d": 24 * 60 * 60_000 };
+const CONFIRMATION_GRACE_MS = 90_000;
 const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT", "USDEUSDT", "USDSUSDT", "USTCUSDT"]);
 
 async function readJson<T>(pathname: string): Promise<T | null> {
@@ -108,6 +110,13 @@ function price(value: number) {
   return value >= 1000 ? value.toLocaleString("en-US", { maximumFractionDigits: 2 })
     : value >= 1 ? value.toFixed(5).replace(/0+$/, "").replace(/\.$/, "")
     : value.toPrecision(6);
+}
+
+function isFreshConfirmation(confirmedAt: string, timeframe: Interval, scanTime: number) {
+  const ageMs = scanTime - new Date(confirmedAt).getTime();
+  // The fractal must be confirmed by the latest closed candle and still be within
+  // one timeframe window. A delayed/manual scan must never replay older setups.
+  return ageMs >= -60_000 && ageMs <= intervalMs[timeframe] + CONFIRMATION_GRACE_MS;
 }
 
 function signalKey(signal: FractalSignal) {
@@ -195,7 +204,7 @@ export async function POST() {
         if (!fractal) continue;
         // Alert only when the right-hand confirmation candle is the latest CLOSED candle.
         // age === 1 means the fractal has just become confirmed; older fractals are never replayed.
-        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt) {
+        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt && isFreshConfirmation(fractal.lowConfirmedAt, timeframe, scanStartedAt.getTime())) {
           rawFractals++;
           const target = fractal.high !== null && fractal.high > currentPrice ? fractal.high : null;
           const potentialPct = target ? (target / currentPrice - 1) * 100 : null;
@@ -210,7 +219,7 @@ export async function POST() {
             });
           }
         }
-        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge === 1 && fractal.highConfirmedAt) {
+        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge === 1 && fractal.highConfirmedAt && isFreshConfirmation(fractal.highConfirmedAt, timeframe, scanStartedAt.getTime())) {
           rawFractals++;
           const target = fractal.low !== null && fractal.low < currentPrice ? fractal.low : null;
           const potentialPct = target ? ((currentPrice - target) / currentPrice) * 100 : null;
