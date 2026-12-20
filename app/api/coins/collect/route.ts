@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     // extra HTTP hop through the project's SSO-protected deployment URL.
     const response = await scanCoins(new Request("https://internal/api/coins?rotationWindowMs=900000"));
     if (!response.ok) throw new Error(`Market scan failed: HTTP ${response.status}`);
-    const data = await response.json() as { checkedAt: string; baselineSamples?: BaselineSample[]; candidates?: ScannerEventInput[]; priceSnapshots?: ScannerPriceSnapshot[] };
+    const data = await response.json() as { checkedAt: string; candidates?: ScannerEventInput[]; priceSnapshots?: ScannerPriceSnapshot[] };
     const journal = await saveScannerEvents(data.candidates ?? [], data.checkedAt, data.priceSnapshots ?? []);
     console.log("Coin collection completed", { checkedAt: data.checkedAt, journalOk: true, ...journal });
     return NextResponse.json({ ok: true, checkedAt: data.checkedAt, baselineMode: "binance-7d-candles", journalOk: true, ...journal }, { status: 200 });
