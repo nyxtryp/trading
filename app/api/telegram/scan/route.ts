@@ -152,10 +152,15 @@ export async function POST() {
     const universe = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000);
     const signals = (await pool(universe, 12, async ticker => {
       const results = await Promise.all(intervals.map(async timeframe => {
-        const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
-        return [timeframe, detectFractals(data)] as const;
+        try {
+          const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
+          return [timeframe, detectFractals(data)] as const;
+        } catch {
+          return null;
+        }
       }));
-      const byTf = new Map<Interval, Fractal>(results);
+      const byTf = new Map<Interval, Fractal>();
+      for (const result of results) if (result) byTf.set(result[0], result[1]);
       const currentPrice = num(ticker.lastPrice);
       const found: FractalSignal[] = [];
       for (const timeframe of intervals) {
