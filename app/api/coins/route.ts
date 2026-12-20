@@ -262,7 +262,9 @@ export async function GET(request: Request) {
       const nearFractalSupport = fractalSupport.some(level => price <= level * 1.018);
       const nearFractalResistance = fractalResistance.some(level => price >= level * 0.982);
       const risingFractalStructure = [fractals["1m"], fractals["5m"], fractals["15m"], fractals["1h"], fractals["4h"], fractals["1d"]].filter(x => x.higherLows).length >= 2;
-      const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 2 && f.lowAge <= 5 && price >= f.low! * 1.003 && price <= f.low! * 1.08);\n      const freshFractalTimeframes = freshFractalLows.map(([tf]) => tf);\n      const fractalReversal = freshFractalLows.length > 0 && (change5m > 0 || change15m > 0 || takerBuyRatio >= 0.50);
+      const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 2 && f.lowAge <= 5 && price >= f.low! * 1.003 && price <= f.low! * 1.08);
+      const freshFractalTimeframes = freshFractalLows.map(([tf]) => tf);
+      const fractalReversal = freshFractalLows.length > 0 && (change5m > 0 || change15m > 0 || takerBuyRatio >= 0.50);
       const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
       const fractalSetup = fractalReversal || (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
       const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(8, 4 + freshFractalLows.length) : 0));
@@ -343,7 +345,8 @@ export async function GET(request: Request) {
       const absorption = !bearish && !pullback && strongActivity && buyerDominance && weakPriceResponse &&
         (item.oiChange1h === null || item.oiChange1h <= 0.35);
       const signals: string[] = [];
-      if (item.fractalSetup) signals.push("Фрактальная структура: возможное основание/поджатие к подтверждённому уровню на нескольких таймфреймах");\n      if (item.fractalReversal) signals.push(`Свежий подтверждённый фрактал LOW и отскок на ТФ: ${item.freshFractalTimeframes.join(", ")}. Ранний разворотный сценарий — проверять удержание и покупателей.`);
+      if (item.fractalSetup) signals.push("Фрактальная структура: возможное основание/поджатие к подтверждённому уровню на нескольких таймфреймах");
+      if (item.fractalReversal) signals.push(`Свежий подтверждённый фрактал LOW и отскок на ТФ: ${item.freshFractalTimeframes.join(", ")}. Ранний разворотный сценарий — проверять удержание и покупателей.`);
       if (item.fractals["15m"].higherLows || item.fractals["1h"].higherLows) signals.push("Фрактальные минимумы повышаются на 15m/1h — структура покупателей улучшается");
       if (item.fractals["5m"].high !== null && item.price > item.fractals["5m"].high) signals.push("Цена выше последнего подтверждённого фрактального максимума 5m");
       const personalSignals = item.baselineStats?.signals ?? [];
