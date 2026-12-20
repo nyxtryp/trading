@@ -15,8 +15,8 @@ type FractalSignal = {
   level: number;
   levelLabel: "Поддержка" | "Сопротивление";
   price: number;
-  target: number | null;
-  potentialPct: number | null;
+  target: number;
+  potentialPct: number;
   confirmedAt: string;
   pivotGreen?: boolean;
   rightGreen?: boolean;
@@ -123,7 +123,7 @@ async function sendTelegram(message: string) {
   if (!response.ok || !result.ok) throw new Error(result.description || ("Telegram HTTP " + response.status));
 }
 
-export async function POST(request: Request) {
+export async function POST() {
   try {
     if (!process.env.BLOB_READ_WRITE_TOKEN) {
       return NextResponse.json({ error: "Vercel Blob is not configured" }, { status: 500 });
@@ -132,11 +132,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Telegram credentials are not configured" }, { status: 500 });
     }
 
-    const url = new URL(request.url);
-    const batchCount = 3;
-    const parsedBatch = Number.parseInt(url.searchParams.get("batch") || "0", 10);
-    const batchIndex = Number.isFinite(parsedBatch) ? Math.min(batchCount - 1, Math.max(0, parsedBatch)) : 0;
-    const lockPath = "aicfa-telegram/control/last-run-" + batchIndex + ".json";
+    const lockPath = "aicfa-telegram/control/last-run.json";
     const previous = await readJson<{ startedAt: number }>(lockPath);
     const now = Date.now();
     if (previous && now - previous.startedAt < 4 * 60 * 1000) {
@@ -154,13 +150,19 @@ export async function POST(request: Request) {
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => s.symbol));
     const universe = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000);
-    // Split the liquid Binance universe into three bounded invocations.
-    // GitHub Actions calls each batch sequentially, so every invocation stays
-    // comfortably below Vercel's 60-second function ceiling.
-    const batchSize = Math.ceil(universe.length / batchCount);
-    const batchUniverse = universe.slice(batchIndex * batchSize, (batchIndex + 1) * batchSize);
-    const signals = (await pool(batchUniverse, 12, async ticker => {
-      const results = await Promise.all(intervals.map(async timeframe => {
+    const core = [...universe].sort((a, b) => num(b.quoteVolume) - num(a.quoteVolume)).slice(0, 40);
+    const coreSymbols = new Set(core.map(t => t.symbol));
+    const rotating = universe.filter(t => !coreSymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
+    const rotationSize = 20;
+    const rotationSlot = Math.floor(Date.now() / (15 * 60 * 1000));
+    const rotationOffset = rotating.length ? (rotationSlot * rotationSize) % rotating.length : 0;
+    const rotatingSlice = Array.from({ length: Math.min(rotationSize, rotating.length) }, (_, i) => rotating[(rotationOffset + i) % rotating.length]);
+    const olderSymbols = new Set([...core, ...rotatingSlice].map(t => t.symbol));
+
+    let rawFractals = 0;
+    const signals = (await pool(universe, 12, async ticker => {
+      const requestedIntervals: Interval[] = olderSymbols.has(ticker.symbol) ? intervals : ["5m"];
+      const results = await Promise.all(requestedIntervals.map(async timeframe => {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
           return [timeframe, detectFractals(data)] as const;
@@ -175,34 +177,40 @@ export async function POST(request: Request) {
       for (const timeframe of intervals) {
         const fractal = byTf.get(timeframe);
         if (!fractal) continue;
-        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge >= 1 && fractal.lowAge <= (timeframe === "5m" ? 3 : timeframe === "15m" ? 2 : 1) && fractal.lowConfirmedAt) {
+        const maxAge = timeframe === "5m" ? 3 : timeframe === "15m" ? 2 : 1;
+        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge >= 1 && fractal.lowAge <= maxAge && fractal.lowConfirmedAt) {
+          rawFractals++;
           const target = fractal.high !== null && fractal.high > currentPrice ? fractal.high : null;
-          found.push({
-            symbol: ticker.symbol, type: "LOW", direction: "LONG", timeframe,
-            level: fractal.low, levelLabel: "Поддержка", price: currentPrice,
-            target, potentialPct: target ? (target / currentPrice - 1) * 100 : null,
-            confirmedAt: fractal.lowConfirmedAt,
-            pivotGreen: fractal.lowPivotGreen, rightGreen: fractal.lowRightGreen,
-            rejectionWick: fractal.lowRejectionWick,
-          });
+          const potentialPct = target ? (target / currentPrice - 1) * 100 : null;
+          if (fractal.lowPivotGreen && fractal.lowRightGreen && fractal.lowRejectionWick && target !== null && potentialPct !== null && potentialPct >= 1) {
+            found.push({
+              symbol: ticker.symbol, type: "LOW", direction: "LONG", timeframe,
+              level: fractal.low, levelLabel: "Поддержка", price: currentPrice,
+              target, potentialPct, confirmedAt: fractal.lowConfirmedAt,
+              pivotGreen: fractal.lowPivotGreen, rightGreen: fractal.lowRightGreen,
+              rejectionWick: fractal.lowRejectionWick,
+            });
+          }
         }
-        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge >= 1 && fractal.highAge <= (timeframe === "5m" ? 3 : timeframe === "15m" ? 2 : 1) && fractal.highConfirmedAt) {
+        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge >= 1 && fractal.highAge <= maxAge && fractal.highConfirmedAt) {
+          rawFractals++;
           const target = fractal.low !== null && fractal.low < currentPrice ? fractal.low : null;
-          found.push({
-            symbol: ticker.symbol, type: "HIGH", direction: "SHORT", timeframe,
-            level: fractal.high, levelLabel: "Сопротивление", price: currentPrice,
-            target, potentialPct: target ? ((currentPrice - target) / currentPrice) * 100 : null,
-            confirmedAt: fractal.highConfirmedAt,
-            pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
-            rejectionWick: fractal.highRejectionWick,
-          });
+          const potentialPct = target ? ((currentPrice - target) / currentPrice) * 100 : null;
+          if (fractal.highPivotRed && fractal.highRightRed && fractal.highRejectionWick && target !== null && potentialPct !== null && potentialPct >= 1) {
+            found.push({
+              symbol: ticker.symbol, type: "HIGH", direction: "SHORT", timeframe,
+              level: fractal.high, levelLabel: "Сопротивление", price: currentPrice,
+              target, potentialPct, confirmedAt: fractal.highConfirmedAt,
+              pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
+              rejectionWick: fractal.highRejectionWick,
+            });
+          }
         }
       }
       return found;
     })).filter((x): x is FractalSignal[] => Array.isArray(x)).flat();
 
     const checked: { signal: FractalSignal; exists: boolean }[] = [];
-    let duplicates = 0;
     for (let offset = 0; offset < signals.length; offset += 25) {
       const slice = signals.slice(offset, offset + 25);
       const results = await Promise.all(slice.map(async signal => {
@@ -216,7 +224,7 @@ export async function POST(request: Request) {
       checked.push(...results);
     }
     const freshSignals = checked.filter(item => !item.exists).map(item => item.signal);
-    duplicates = checked.length - freshSignals.length;
+    const duplicates = checked.length - freshSignals.length;
 
     const groups = new Map<string, FractalSignal[]>();
     for (const signal of freshSignals) {
@@ -230,16 +238,11 @@ export async function POST(request: Request) {
     for (const [groupKey, groupSignals] of groups) {
       const first = groupSignals[0];
       const details = groupSignals.map(signal => {
-        const potential = signal.target && signal.potentialPct !== null
-          ? signal.potentialPct.toFixed(2) + "% → " + price(signal.target)
-          : "не рассчитан";
-        const candleQuality = signal.type === "LOW"
-          ? ((signal.pivotGreen ? "зелёная" : "красная") + "/" + (signal.rightGreen ? "зелёная" : "красная"))
-          : ((signal.pivotRed ? "красная" : "зелёная") + "/" + (signal.rightRed ? "красная" : "зелёная"));
+        const candleQuality = signal.type === "LOW" ? "зелёная/зелёная" : "красная/красная";
         return signal.timeframe + " · " + signal.levelLabel + " " + price(signal.level) +
-          " · цена " + price(signal.price) + " · потенциал " + potential +
+          " · цена " + price(signal.price) + " · потенциал " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
           " · " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
-          " МСК · свечи " + candleQuality + " · фитиль " + (signal.rejectionWick ? "да" : "нет");
+          " МСК · свечи " + candleQuality + " · фитиль ≥35%";
       });
       blocks.push({
         groupKey,
@@ -296,8 +299,9 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({
-      ok: true, scannedSymbols: batchUniverse.length, eligibleMarketCount: universe.length, batchIndex, batchCount, newFractals: signals.length,
-      messagesSent, signalsSent, duplicateFractals: duplicates, failedMessages: failed, errors,
+      ok: true, scannedSymbols: universe.length, olderTimeframeSymbols: olderSymbols.size,
+      rawFractals, strongFractals: signals.length, messagesSent, signalsSent,
+      duplicateFractals: duplicates, failedMessages: failed, errors,
     });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Telegram scan failed" }, { status: 500 });
