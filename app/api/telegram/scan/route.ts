@@ -123,6 +123,28 @@ function signalKey(signal: FractalSignal) {
   return [signal.symbol, signal.timeframe, signal.type, signal.confirmedAt].join("_");
 }
 
+async function sendTelegramText(message: string): Promise<string[]> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const ownerChatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !ownerChatId) throw new Error("Telegram credentials are not configured");
+  const recipients = await readTelegramRecipients(ownerChatId);
+  const failed: string[] = [];
+  for (const chatId of recipients) {
+    const response = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: message, disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(20000),
+    });
+    const result = await response.json() as { ok?: boolean; description?: string };
+    if (!response.ok || !result.ok) {
+      if (chatId === ownerChatId) throw new Error(result.description || ("Telegram HTTP " + response.status));
+      failed.push(chatId + ": " + (result.description || ("HTTP " + response.status)));
+    }
+  }
+  return failed;
+}
+
 async function sendTelegram(message: string, image: Uint8Array): Promise<string[]> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const ownerChatId = process.env.TELEGRAM_CHAT_ID;
@@ -259,7 +281,7 @@ export async function POST() {
       new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
     );
 
-    let messagesSent = 0, signalsSent = 0, failed = 0;
+    let messagesSent = 0, signalsSent = 0, failed = 0, imageFallbacks = 0;
     const errors: string[] = [];
     for (let index = 0; index < orderedSignals.length; index++) {
       const signal = orderedSignals[index];
@@ -276,12 +298,24 @@ export async function POST() {
         "\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + signal.symbol + ".P";
       try {
         const sendStartedAt = new Date();
-        const chartImage = await renderFractalChart({
-          symbol: signal.symbol, direction: signal.direction, timeframe: signal.timeframe,
-          type: signal.type, level: signal.level, target: signal.target, price: signal.price,
-          potentialPct: signal.potentialPct, confirmedAt: signal.confirmedAt, candles: signal.chartCandles,
-        });
-        const recipientFailures = await sendTelegram(message, chartImage);
+        let chartImage: Uint8Array | null = null;
+        let renderError: string | null = null;
+        try {
+          chartImage = await renderFractalChart({
+            symbol: signal.symbol, direction: signal.direction, timeframe: signal.timeframe,
+            type: signal.type, level: signal.level, target: signal.target, price: signal.price,
+            potentialPct: signal.potentialPct, confirmedAt: signal.confirmedAt, candles: signal.chartCandles,
+          });
+        } catch (error) {
+          renderError = error instanceof Error ? error.message : "PNG render failed";
+        }
+        const recipientFailures = chartImage
+          ? await sendTelegram(message, chartImage)
+          : await sendTelegramText(message);
+        if (renderError) {
+          imageFallbacks++;
+          errors.push("PNG unavailable for " + signal.symbol + " " + signal.timeframe + "; text alert sent instead: " + renderError);
+        }
         const sentAt = new Date();
         if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
         await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt: sentAt.toISOString() }), {
@@ -305,7 +339,7 @@ export async function POST() {
     return NextResponse.json({
       ok: true, scanStartedAt: scanStartedAt.toISOString(), scanFinishedAt: new Date().toISOString(),
       scannedSymbols: universe.length, olderTimeframeSymbols: olderSymbols.size,
-      rawFractals, strongFractals: signals.length, messagesSent, signalsSent,
+      rawFractals, strongFractals: signals.length, messagesSent, signalsSent, imageFallbacks,
       duplicateFractals: duplicates, failedMessages: failed, errors, deliveryDiagnostics,
     });
   } catch (error) {
