@@ -133,6 +133,8 @@ async function sendTelegram(message: string): Promise<string[]> {
 }
 
 export async function POST() {
+  const scanStartedAt = new Date();
+  const deliveryDiagnostics: { symbol: string; timeframe: Interval; type: "LOW" | "HIGH"; confirmedAt: string; sendStartedAt: string; sentAt: string; delayMs: number }[] = [];
   try {
     if (!process.env.BLOB_READ_WRITE_TOKEN) {
       return NextResponse.json({ error: "Vercel Blob is not configured" }, { status: 500 });
@@ -254,10 +256,17 @@ export async function POST() {
         "\nСвечи: " + candleQuality + " · фитиль ≥35%" +
         "\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + signal.symbol + ".P";
       try {
+        const sendStartedAt = new Date();
         const recipientFailures = await sendTelegram(message);
+        const sentAt = new Date();
         if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
-        await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt: new Date().toISOString() }), {
+        await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt: sentAt.toISOString() }), {
           access: "private", addRandomSuffix: false, contentType: "application/json",
+        });
+        deliveryDiagnostics.push({
+          symbol: signal.symbol, timeframe: signal.timeframe, type: signal.type,
+          confirmedAt: signal.confirmedAt, sendStartedAt: sendStartedAt.toISOString(),
+          sentAt: sentAt.toISOString(), delayMs: sentAt.getTime() - new Date(signal.confirmedAt).getTime(),
         });
         messagesSent++;
         signalsSent++;
@@ -270,9 +279,10 @@ export async function POST() {
     }
 
     return NextResponse.json({
-      ok: true, scannedSymbols: universe.length, olderTimeframeSymbols: olderSymbols.size,
+      ok: true, scanStartedAt: scanStartedAt.toISOString(), scanFinishedAt: new Date().toISOString(),
+      scannedSymbols: universe.length, olderTimeframeSymbols: olderSymbols.size,
       rawFractals, strongFractals: signals.length, messagesSent, signalsSent,
-      duplicateFractals: duplicates, failedMessages: failed, errors,
+      duplicateFractals: duplicates, failedMessages: failed, errors, deliveryDiagnostics,
     });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Telegram scan failed" }, { status: 500 });
