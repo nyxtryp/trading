@@ -1,17 +1,16 @@
 import { NextResponse } from "next/server";
-import { calculateBaselineStats, getBaselineSummary, type BaselineSample } from "@/lib/coins/baseline";
+import { calculateBaselineStats, type BaselineSample } from "@/lib/coins/baseline";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 15;
 
 export async function GET() {
-  try {
-    const summary = await getBaselineSummary();
-    return NextResponse.json(summary, { headers: { "Cache-Control": "no-store, max-age=0" } });
-  } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Baseline status failed" }, { status: 500 });
-  }
+  return NextResponse.json({
+    enabled: false,
+    storage: "binance-candles",
+    message: "Личная 7-дневная норма рассчитывается напрямую по историческим свечам Binance в основном сканере; Redis-хранилище отключено.",
+  }, { headers: { "Cache-Control": "no-store, max-age=0" } });
 }
 
 export async function POST(request: Request) {
