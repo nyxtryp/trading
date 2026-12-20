@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { get, put } from "@vercel/blob";
 import { readTelegramRecipients } from "@/lib/telegram-access";
+import { renderFractalChart } from "@/lib/fractal-chart";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -24,6 +25,7 @@ type FractalSignal = {
   pivotRed?: boolean;
   rightRed?: boolean;
   rejectionWick: boolean;
+  chartCandles: Kline[];
 };
 type Ticker = { symbol: string; lastPrice: string; quoteVolume: string };
 type ExchangeSymbol = { symbol: string; quoteAsset: string; contractType: string; status: string };
@@ -33,6 +35,7 @@ type Fractal = {
   highConfirmedAt: string | null; lowConfirmedAt: string | null;
   highPivotRed: boolean; highRightRed: boolean; highRejectionWick: boolean;
   lowPivotGreen: boolean; lowRightGreen: boolean; lowRejectionWick: boolean;
+  highIndex: number | null; lowIndex: number | null; candles: Kline[];
 };
 
 const API = "https://fapi.binance.com";
@@ -97,6 +100,7 @@ function detectFractals(data: Kline[]): Fractal {
     highConfirmedAt: h?.confirmedAt ?? null, lowConfirmedAt: l?.confirmedAt ?? null,
     highPivotRed: h?.pivotRed ?? false, highRightRed: h?.rightRed ?? false, highRejectionWick: h?.wick ?? false,
     lowPivotGreen: l?.pivotGreen ?? false, lowRightGreen: l?.rightGreen ?? false, lowRejectionWick: l?.wick ?? false,
+    highIndex: h?.index ?? null, lowIndex: l?.index ?? null, candles,
   };
 }
 
@@ -110,18 +114,22 @@ function signalKey(signal: FractalSignal) {
   return [signal.symbol, signal.timeframe, signal.type, signal.confirmedAt].join("_");
 }
 
-async function sendTelegram(message: string): Promise<string[]> {
+async function sendTelegram(message: string, image: Uint8Array): Promise<string[]> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const ownerChatId = process.env.TELEGRAM_CHAT_ID;
   if (!token || !ownerChatId) throw new Error("Telegram credentials are not configured");
   const recipients = await readTelegramRecipients(ownerChatId);
   const failed: string[] = [];
+  const imageBlob = new Blob([new Uint8Array(image).buffer as ArrayBuffer], { type: "image/png" });
   for (const chatId of recipients) {
-    const response = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+    const form = new FormData();
+    form.set("chat_id", chatId);
+    form.set("caption", message);
+    form.set("photo", imageBlob, "aicfa-fractal.png");
+    const response = await fetch("https://api.telegram.org/bot" + token + "/sendPhoto", {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: chatId, text: message, disable_web_page_preview: true }),
-      signal: AbortSignal.timeout(12000),
+      body: form,
+      signal: AbortSignal.timeout(20000),
     });
     const result = await response.json() as { ok?: boolean; description?: string };
     if (!response.ok || !result.ok) {
@@ -198,6 +206,7 @@ export async function POST() {
               target, potentialPct, confirmedAt: fractal.lowConfirmedAt,
               pivotGreen: fractal.lowPivotGreen, rightGreen: fractal.lowRightGreen,
               rejectionWick: fractal.lowRejectionWick,
+              chartCandles: fractal.candles.slice(Math.max(0, fractal.lowIndex! - 20), fractal.lowIndex! + 2),
             });
           }
         }
@@ -212,6 +221,7 @@ export async function POST() {
               target, potentialPct, confirmedAt: fractal.highConfirmedAt,
               pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
               rejectionWick: fractal.highRejectionWick,
+              chartCandles: fractal.candles.slice(Math.max(0, fractal.highIndex! - 20), fractal.highIndex! + 2),
             });
           }
         }
@@ -257,7 +267,12 @@ export async function POST() {
         "\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + signal.symbol + ".P";
       try {
         const sendStartedAt = new Date();
-        const recipientFailures = await sendTelegram(message);
+        const chartImage = await renderFractalChart({
+          symbol: signal.symbol, direction: signal.direction, timeframe: signal.timeframe,
+          type: signal.type, level: signal.level, target: signal.target, price: signal.price,
+          potentialPct: signal.potentialPct, confirmedAt: signal.confirmedAt, candles: signal.chartCandles,
+        });
+        const recipientFailures = await sendTelegram(message, chartImage);
         const sentAt = new Date();
         if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
         await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt: sentAt.toISOString() }), {
