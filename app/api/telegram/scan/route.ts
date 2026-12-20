@@ -139,7 +139,7 @@ export async function POST() {
       return NextResponse.json({ ok: true, skipped: "rate-limited", retryAfterMs: 4 * 60 * 1000 - (now - previous.startedAt) });
     }
     await put(lockPath, JSON.stringify({ startedAt: now }), {
-      access: "private", addRandomSuffix: false, contentType: "application/json",
+      access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json",
     });
 
     const [exchange, tickers] = await Promise.all([
