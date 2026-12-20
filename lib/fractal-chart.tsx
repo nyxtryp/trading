@@ -1,0 +1,106 @@
+import { ImageResponse } from "next/og";
+
+type Kline = (string | number)[];
+type ChartInput = {
+  symbol: string;
+  direction: "LONG" | "SHORT";
+  timeframe: string;
+  type: "LOW" | "HIGH";
+  level: number;
+  target: number;
+  price: number;
+  potentialPct: number;
+  confirmedAt: string;
+  candles: Kline[];
+};
+
+const n = (value: unknown) => Number(value ?? 0);
+const fmt = (value: number) => value >= 1 ? value.toFixed(5).replace(/0+$/, "").replace(/\.$/, "") : value.toPrecision(6);
+
+export async function renderFractalChart(input: ChartInput): Promise<Uint8Array> {
+  const candles = input.candles.slice(-28);
+  const values = candles.flatMap(c => [n(c[2]), n(c[3])]).concat([input.level, input.target, input.price]);
+  const rawMin = Math.min(...values);
+  const rawMax = Math.max(...values);
+  const pad = Math.max((rawMax - rawMin) * 0.13, rawMax * 0.001);
+  const min = rawMin - pad;
+  const max = rawMax + pad;
+  const plotTop = 142;
+  const plotHeight = 390;
+  const plotLeft = 76;
+  const plotWidth = 1000;
+  const y = (price: number) => plotTop + ((max - price) / (max - min)) * plotHeight;
+  const step = plotWidth / Math.max(candles.length, 1);
+  const candleWidth = Math.max(8, Math.min(20, step * 0.56));
+  const pivotIndex = candles.length - 2;
+  const pivot = candles[pivotIndex];
+  const right = candles[pivotIndex + 1];
+  const isLong = input.direction === "LONG";
+  const accent = isLong ? "#27d6a0" : "#ff657a";
+  const confirmed = new Date(input.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+  const candleNodes = candles.map((c, i) => {
+    const open = n(c[1]), high = n(c[2]), low = n(c[3]), close = n(c[4]);
+    const up = close >= open;
+    const x = plotLeft + i * step + step / 2;
+    const bodyTop = y(Math.max(open, close));
+    const bodyBottom = y(Math.min(open, close));
+    const isPivot = i === pivotIndex;
+    const isRight = i === pivotIndex + 1;
+    const color = isPivot ? "#f5c451" : up ? "#25c99a" : "#f05e73";
+    return (
+      <div key={i} style={{ position: "absolute", left: x - candleWidth / 2, top: y(high), width: candleWidth, height: Math.max(2, y(low) - y(high)), background: color, opacity: isPivot || isRight ? 1 : 0.86, borderRadius: 2 }}>
+        <div style={{ position: "absolute", left: candleWidth / 2 - 1, top: 0, width: 2, height: "100%", background: color }} />
+        <div style={{ position: "absolute", left: 0, top: Math.max(0, bodyTop - y(high)), width: candleWidth, height: Math.max(4, bodyBottom - bodyTop), background: color, border: isPivot ? "2px solid #fff1bd" : "none", borderRadius: 2 }} />
+        {isPivot && <div style={{ position: "absolute", left: -12, top: isLong ? Math.max(-28, y(high) - y(high) - 30) : y(low) - y(high) + 8, color: "#f5c451", fontSize: 20, fontWeight: 900 }}>{isLong ? "▼" : "▲"}</div>}
+      </div>
+    );
+  });
+
+  const line = (value: number, color: string, label: string, top: number, dashed = false) => (
+    <div key={label} style={{ position: "absolute", left: 0, top, width: plotWidth, height: 1, borderTop: dashed ? `2px dashed ${color}` : `2px solid ${color}` }}>
+      <div style={{ position: "absolute", right: 0, top: -19, padding: "4px 8px", borderRadius: 5, background: color, color: "#071018", fontSize: 13, fontWeight: 800 }}>{label} {fmt(value)}</div>
+    </div>
+  );
+
+  return new Uint8Array(await new ImageResponse(
+    <div style={{ width: 1200, height: 675, display: "flex", flexDirection: "column", background: "#08111e", color: "#eaf1fa", fontFamily: "Arial", padding: 28 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <div style={{ display: "flex", flexDirection: "column" }}>
+          <div style={{ display: "flex", fontSize: 30, fontWeight: 800, letterSpacing: 0.5 }}>AICFA <span style={{ color: "#7d91aa", marginLeft: 12 }}>· {input.symbol}</span></div>
+          <div style={{ display: "flex", color: "#9db0c7", fontSize: 17, marginTop: 6 }}>{input.timeframe} · FRACTAL {input.type} · подтверждён {confirmed} МСК</div>
+        </div>
+        <div style={{ display: "flex", background: isLong ? "#123c35" : "#421e2a", color: accent, border: `1px solid ${accent}`, borderRadius: 12, padding: "12px 22px", fontSize: 24, fontWeight: 900 }}>{input.direction}</div>
+      </div>
+      <div style={{ display: "flex", marginTop: 18, gap: 14 }}>
+        <div style={{ display: "flex", flexDirection: "column", background: "#111e2e", border: "1px solid #26384d", borderRadius: 10, padding: "10px 16px", flex: 1 }}>
+          <div style={{ color: "#91a5bd", fontSize: 13 }}>УРОВЕНЬ ФРАКТАЛА</div>
+          <div style={{ color: "#f5c451", fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.level)}</div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", background: "#111e2e", border: "1px solid #26384d", borderRadius: 10, padding: "10px 16px", flex: 1 }}>
+          <div style={{ color: "#91a5bd", fontSize: 13 }}>ТЕКУЩАЯ ЦЕНА</div>
+          <div style={{ color: "#eaf1fa", fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.price)}</div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", background: "#111e2e", border: "1px solid #26384d", borderRadius: 10, padding: "10px 16px", flex: 1 }}>
+          <div style={{ color: "#91a5bd", fontSize: 13 }}>ЦЕЛЬ · ПОТЕНЦИАЛ</div>
+          <div style={{ color: accent, fontSize: 22, fontWeight: 800, marginTop: 4 }}>{fmt(input.target)} · {input.potentialPct.toFixed(2)}%</div>
+        </div>
+      </div>
+      <div style={{ position: "relative", display: "flex", marginTop: 16, height: 420, background: "#0b1726", border: "1px solid #23364b", borderRadius: 12, overflow: "hidden" }}>
+        <div style={{ position: "absolute", left: 0, top: 0, width: plotWidth, height: plotHeight }}>
+          {[0, 1, 2, 3, 4].map(i => <div key={i} style={{ position: "absolute", left: 0, top: i * (plotHeight / 4), width: plotWidth, borderTop: "1px solid #1b2b3d" }} />)}
+          {line(input.level, "#f5c451", input.type === "LOW" ? "ПОДДЕРЖКА" : "СОПРОТИВЛЕНИЕ", y(input.level) - plotTop)}
+          {line(input.target, accent, "ЦЕЛЬ", y(input.target) - plotTop, true)}
+          {line(input.price, "#8ca5c3", "ЦЕНА", y(input.price) - plotTop, true)}
+          {candleNodes}
+        </div>
+        <div style={{ position: "absolute", left: 22, bottom: 14, display: "flex", color: "#8095ad", fontSize: 14 }}>Выделенная жёлтая свеча — экстремум фрактала · следующая свеча — подтверждение</div>
+      </div>
+      <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10, color: "#8297b0", fontSize: 13 }}>
+        <div>BINANCE USDⓈ-M · OHLC</div>
+        <div>Потенциал от текущей цены до целевого уровня</div>
+      </div>
+    </div>,
+    { width: 1200, height: 675 }
+  ).arrayBuffer());
+}
