@@ -5,11 +5,13 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 60;
 
+type Kline = (string | number)[];
+type Interval = "5m" | "15m" | "1h" | "4h" | "1d";
 type FractalSignal = {
   symbol: string;
   type: "LOW" | "HIGH";
   direction: "LONG" | "SHORT";
-  timeframe: "5m" | "15m" | "1h" | "4h" | "1d";
+  timeframe: Interval;
   level: number;
   levelLabel: "Поддержка" | "Сопротивление";
   price: number;
@@ -22,18 +24,79 @@ type FractalSignal = {
   rightRed?: boolean;
   rejectionWick: boolean;
 };
-
-type ScanPayload = {
-  checkedAt: string;
-  scannedCount: number;
-  eligibleMarketCount: number;
-  fractalSignals: FractalSignal[];
+type Ticker = { symbol: string; lastPrice: string; quoteVolume: string };
+type ExchangeSymbol = { symbol: string; quoteAsset: string; contractType: string; status: string };
+type Fractal = {
+  high: number | null; low: number | null;
+  highAge: number | null; lowAge: number | null;
+  highConfirmedAt: string | null; lowConfirmedAt: string | null;
+  highPivotRed: boolean; highRightRed: boolean; highRejectionWick: boolean;
+  lowPivotGreen: boolean; lowRightGreen: boolean; lowRejectionWick: boolean;
 };
+
+const API = "https://fapi.binance.com";
+const intervals: Interval[] = ["5m", "15m", "1h", "4h", "1d"];
+const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT", "USDEUSDT", "USDSUSDT", "USTCUSDT"]);
 
 async function readJson<T>(pathname: string): Promise<T | null> {
   const blob = await get(pathname, { access: "private" });
   if (!blob) return null;
   return JSON.parse(await new Response(blob.stream).text()) as T;
+}
+
+async function getJson<T>(path: string, cacheSeconds = 0): Promise<T> {
+  const options = cacheSeconds > 0
+    ? { next: { revalidate: cacheSeconds }, signal: AbortSignal.timeout(12000) }
+    : { cache: "no-store" as const, signal: AbortSignal.timeout(12000) };
+  const response = await fetch(API + path, options);
+  if (!response.ok) throw new Error("Binance HTTP " + response.status + " for " + path.split("?")[0]);
+  return response.json() as Promise<T>;
+}
+
+async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let cursor = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (true) {
+      const index = cursor++;
+      if (index >= items.length) return;
+      try { results[index] = await worker(items[index]); }
+      catch { results[index] = null as R; }
+    }
+  }));
+  return results;
+}
+
+function num(value: unknown) { return Number(value ?? 0); }
+
+function detectFractals(data: Kline[]): Fractal {
+  const candles = data.slice(0, -1);
+  const highs: { price: number; index: number; confirmedAt: string; pivotRed: boolean; rightRed: boolean; wick: boolean }[] = [];
+  const lows: { price: number; index: number; confirmedAt: string; pivotGreen: boolean; rightGreen: boolean; wick: boolean }[] = [];
+  for (let i = 1; i < candles.length - 1; i++) {
+    const pivot = candles[i], right = candles[i + 1], left = candles[i - 1];
+    const open = num(pivot[1]), high = num(pivot[2]), low = num(pivot[3]), close = num(pivot[4]);
+    const rightOpen = num(right[1]), rightClose = num(right[4]);
+    const range = high - low;
+    const upperWick = range > 0 ? (high - Math.max(open, close)) / range : 0;
+    const lowerWick = range > 0 ? (Math.min(open, close) - low) / range : 0;
+    const confirmedAt = new Date(num(right[6])).toISOString();
+    if (high > num(left[2]) && high > num(right[2])) {
+      highs.push({ price: high, index: i, confirmedAt, pivotRed: close < open, rightRed: rightClose < rightOpen, wick: upperWick >= 0.35 });
+    }
+    if (low < num(left[3]) && low < num(right[3])) {
+      lows.push({ price: low, index: i, confirmedAt, pivotGreen: close > open, rightGreen: rightClose > rightOpen, wick: lowerWick >= 0.35 });
+    }
+  }
+  const h = highs.at(-1), l = lows.at(-1);
+  return {
+    high: h?.price ?? null, low: l?.price ?? null,
+    highAge: h ? candles.length - 1 - h.index : null,
+    lowAge: l ? candles.length - 1 - l.index : null,
+    highConfirmedAt: h?.confirmedAt ?? null, lowConfirmedAt: l?.confirmedAt ?? null,
+    highPivotRed: h?.pivotRed ?? false, highRightRed: h?.rightRed ?? false, highRejectionWick: h?.wick ?? false,
+    lowPivotGreen: l?.pivotGreen ?? false, lowRightGreen: l?.rightGreen ?? false, lowRejectionWick: l?.wick ?? false,
+  };
 }
 
 function price(value: number) {
@@ -60,14 +123,15 @@ async function sendTelegram(message: string) {
   if (!response.ok || !result.ok) throw new Error(result.description || ("Telegram HTTP " + response.status));
 }
 
-export async function POST(request: Request) {
+export async function POST() {
   try {
     if (!process.env.BLOB_READ_WRITE_TOKEN) {
       return NextResponse.json({ error: "Vercel Blob is not configured" }, { status: 500 });
     }
+    if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) {
+      return NextResponse.json({ error: "Telegram credentials are not configured" }, { status: 500 });
+    }
 
-    // Narrow public trigger: only scans Binance and sends actual new fractals
-    // to the owner's configured chat. Blob throttling prevents repeated spam.
     const lockPath = "aicfa-telegram/control/last-run.json";
     const previous = await readJson<{ startedAt: number }>(lockPath);
     const now = Date.now();
@@ -78,16 +142,53 @@ export async function POST(request: Request) {
       access: "private", addRandomSuffix: false, contentType: "application/json",
     });
 
-    const scanUrl = new URL("/api/coins?rotationWindowMs=300000", request.url);
-    const scanResponse = await fetch(scanUrl, { cache: "no-store", signal: AbortSignal.timeout(55000) });
-    if (!scanResponse.ok) {
-      const detail = await scanResponse.text();
-      return NextResponse.json({ error: "Scanner request failed", status: scanResponse.status, detail: detail.slice(0, 300) }, { status: 502 });
-    }
-    const scan = await scanResponse.json() as ScanPayload;
-    const fresh = Array.isArray(scan.fractalSignals) ? scan.fractalSignals : [];
+    const [exchange, tickers] = await Promise.all([
+      getJson<{ symbols: ExchangeSymbol[] }>("/fapi/v1/exchangeInfo", 3600),
+      getJson<Ticker[]>("/fapi/v1/ticker/24hr", 10),
+    ]);
+    const allowed = new Set(exchange.symbols
+      .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
+      .map(s => s.symbol));
+    const universe = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000);
+    const signals = (await pool(universe, 12, async ticker => {
+      const results = await Promise.all(intervals.map(async timeframe => {
+        const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
+        return [timeframe, detectFractals(data)] as const;
+      }));
+      const byTf = new Map<Interval, Fractal>(results);
+      const currentPrice = num(ticker.lastPrice);
+      const found: FractalSignal[] = [];
+      for (const timeframe of intervals) {
+        const fractal = byTf.get(timeframe);
+        if (!fractal) continue;
+        if (fractal.low !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt) {
+          const target = fractal.high !== null && fractal.high > currentPrice ? fractal.high : null;
+          found.push({
+            symbol: ticker.symbol, type: "LOW", direction: "LONG", timeframe,
+            level: fractal.low, levelLabel: "Поддержка", price: currentPrice,
+            target, potentialPct: target ? (target / currentPrice - 1) * 100 : null,
+            confirmedAt: fractal.lowConfirmedAt,
+            pivotGreen: fractal.lowPivotGreen, rightGreen: fractal.lowRightGreen,
+            rejectionWick: fractal.lowRejectionWick,
+          });
+        }
+        if (fractal.high !== null && fractal.highAge === 1 && fractal.highConfirmedAt) {
+          const target = fractal.low !== null && fractal.low < currentPrice ? fractal.low : null;
+          found.push({
+            symbol: ticker.symbol, type: "HIGH", direction: "SHORT", timeframe,
+            level: fractal.high, levelLabel: "Сопротивление", price: currentPrice,
+            target, potentialPct: target ? (currentPrice / target - 1) * 100 : null,
+            confirmedAt: fractal.highConfirmedAt,
+            pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
+            rejectionWick: fractal.highRejectionWick,
+          });
+        }
+      }
+      return found;
+    })).filter((x): x is FractalSignal[] => Array.isArray(x)).flat();
+
     const groups = new Map<string, FractalSignal[]>();
-    for (const signal of fresh) {
+    for (const signal of signals) {
       const key = signal.symbol + ":" + signal.direction;
       const list = groups.get(key) ?? [];
       list.push(signal);
@@ -96,17 +197,16 @@ export async function POST(request: Request) {
 
     let sent = 0, duplicates = 0, failed = 0;
     const errors: string[] = [];
-    for (const [groupKey, signals] of groups) {
+    for (const [groupKey, groupSignals] of groups) {
       const unseen: FractalSignal[] = [];
-      for (const signal of signals) {
+      for (const signal of groupSignals) {
         const exists = await readJson<{ sentAt: string }>("aicfa-telegram/sent/" + signalKey(signal) + ".json");
         if (exists) duplicates++;
         else unseen.push(signal);
       }
       if (!unseen.length) continue;
-
       const first = unseen[0];
-      const lines = [
+      const message = [
         "AICFA · ФРАКТАЛ " + first.type + " / " + first.direction,
         "Монета: " + first.symbol,
         ...unseen.map(signal => [
@@ -122,9 +222,9 @@ export async function POST(request: Request) {
             "; длинный фитиль: " + (signal.rejectionWick ? "да" : "нет"),
         ].join("\n")),
         "График: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + first.symbol + ".P",
-      ];
+      ].join("\n\n");
       try {
-        await sendTelegram(lines.join("\n\n"));
+        await sendTelegram(message);
         const sentAt = new Date().toISOString();
         for (const signal of unseen) {
           await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt, groupKey }), {
@@ -139,8 +239,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json({
-      ok: true, checkedAt: scan.checkedAt, scannedCount: scan.scannedCount,
-      eligibleMarketCount: scan.eligibleMarketCount, newFractals: fresh.length,
+      ok: true, scannedSymbols: universe.length, newFractals: signals.length,
       messagesSent: sent, duplicateFractals: duplicates, failedMessages: failed, errors,
     });
   } catch (error) {
