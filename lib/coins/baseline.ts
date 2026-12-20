@@ -111,7 +111,7 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
 
   for (let offset = 0; offset < valid.length; offset += batchSize) {
     const batch = valid.slice(offset, offset + batchSize);
-    const stored = await redis.hmget<(string | null)[]>(KEY, ...batch.map(x => x.symbol));
+    const stored = await redis.hmget<Record<string, string | null>>(KEY, ...batch.map(x => x.symbol));
     for (const sample of batch) {
       const rows = parseRows(stored?.[sample.symbol]);
       const history = rows.filter(row => Number(row[0]) >= cutoff && Number(row[0]) < bucket);
