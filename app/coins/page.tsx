@@ -34,6 +34,7 @@ export default function CoinSearchPage() {
   const [result, setResult] = useState<ScanResult | null>(null);
   const [detections, setDetections] = useState<SavedCandidate[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [lastRun, setLastRun] = useState("");
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
@@ -68,7 +69,8 @@ export default function CoinSearchPage() {
   async function scan() {
     if (scanBusy.current) return;
     scanBusy.current = true;
-    setLoading(true); setError("");
+    if (!result) setLoading(true);
+    setRefreshing(true); setError("");
     try {
       const response = await fetch("/api/coins", { cache: "no-store" });
       const data = await response.json() as ScanResult;
@@ -87,7 +89,7 @@ export default function CoinSearchPage() {
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
       setResult({ ...data, currentCandidateCount: currentCandidates.length, candidates: merged, limitations: data.limitations });
     } catch (e) { setError(e instanceof Error ? e.message : "Ошибка соединения"); }
-    finally { scanBusy.current = false; setLoading(false); }
+    finally { scanBusy.current = false; setLoading(false); setRefreshing(false); }
   }
 
   useEffect(() => {
@@ -101,12 +103,12 @@ export default function CoinSearchPage() {
     <section className="panel coin-intro">
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div><h1>Охота за ранними пампами</h1>
       <p>Сканер сам ищет ранние движения на Binance Futures и поднимает самые интересные монеты наверх. Тебе достаточно посмотреть короткую рекомендацию: присмотреться, ждать входа или не входить.</p>
-      <button className="primary scan-button" onClick={scan} disabled={loading}>{loading ? <><span className="spinner" /> Проверяю рынок…</> : <><span>⌕</span> Найти ранние аномалии</>}</button>
-      <div className="scan-foot">{lastRun ? `Обновлено: ${new Date(lastRun).toLocaleString("ru-RU")} · проверка каждую минуту; таймфреймы обновляются по своему интервалу` : "Первый поиск запускается автоматически. Дальше список проверяется каждую минуту; свечи 1m, 5m, 15m, 1h и 4h обновляются независимо."}</div>
+      <button className="primary scan-button" onClick={scan} disabled={loading || refreshing}>{loading ? <><span className="spinner" /> Первый поиск…</> : refreshing ? <><span className="spinner" /> Обновляю данные…</> : <><span>⌕</span> Найти ранние аномалии</>}</button>
+      <div className="scan-foot">{lastRun ? `Данные обновлены: ${new Date(lastRun).toLocaleString("ru-RU")} · карточки обновляются в фоне каждую минуту` : "Первый поиск запускается автоматически. Карточки будут обновляться в фоне, без перезагрузки страницы."}</div>
       {error && <div className="scan-error">{error}</div>}
     </section>
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю ротационную выборку активных рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
-    {result && !loading && <>
+    {result && <>
       <section className="scan-result-head"><div><div className="eyebrow">СЕЙЧАС НА РЫНКЕ</div><h2>Монеты для наблюдения</h2><p>Сверху — сигналы, подтверждённые последним поиском. Старые находки остаются ниже, пока не истекут.</p></div><div className="result-count"><b>{result.currentCandidateCount ?? result.candidates.length}</b><span>сейчас</span></div></section>
       {result.candidates.length === 0 ? <section className="panel empty-result"><b>Подходящих сигналов пока нет</b><p>Автопоиск продолжится примерно через минуту. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
