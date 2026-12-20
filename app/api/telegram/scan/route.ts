@@ -158,19 +158,16 @@ export async function POST() {
     const allowed = new Set(exchange.symbols
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => s.symbol));
-    const universe = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000);
-    const core = [...universe].sort((a, b) => num(b.quoteVolume) - num(a.quoteVolume)).slice(0, 40);
-    const coreSymbols = new Set(core.map(t => t.symbol));
-    const rotating = universe.filter(t => !coreSymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
-    const rotationSize = 80;
-    const rotationSlot = Math.floor(Date.now() / (15 * 60 * 1000));
-    const rotationOffset = rotating.length ? (rotationSlot * rotationSize) % rotating.length : 0;
-    const rotatingSlice = Array.from({ length: Math.min(rotationSize, rotating.length) }, (_, i) => rotating[(rotationOffset + i) % rotating.length]);
-    const olderSymbols = new Set([...core, ...rotatingSlice].map(t => t.symbol));
+    const universe = tickers
+      .filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000)
+      .sort((a, b) => num(b.quoteVolume) - num(a.quoteVolume))
+      .slice(0, 200);
+    // Keep the Telegram universe bounded and scan every selected liquid contract on every alert timeframe.
+    const olderSymbols = new Set(universe.map(t => t.symbol));
 
     let rawFractals = 0;
     const signals = (await pool(universe, 16, async ticker => {
-      const requestedIntervals: Interval[] = olderSymbols.has(ticker.symbol) ? intervals : ["5m"];
+      const requestedIntervals: Interval[] = intervals;
       const results = await Promise.all(requestedIntervals.map(async timeframe => {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
