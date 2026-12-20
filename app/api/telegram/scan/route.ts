@@ -201,60 +201,103 @@ export async function POST(request: Request) {
       return found;
     })).filter((x): x is FractalSignal[] => Array.isArray(x)).flat();
 
+    const checked: { signal: FractalSignal; exists: boolean }[] = [];
+    let duplicates = 0;
+    for (let offset = 0; offset < signals.length; offset += 25) {
+      const slice = signals.slice(offset, offset + 25);
+      const results = await Promise.all(slice.map(async signal => {
+        try {
+          const exists = await readJson<{ sentAt: string }>("aicfa-telegram/sent/" + signalKey(signal) + ".json");
+          return { signal, exists: Boolean(exists) };
+        } catch {
+          return { signal, exists: true };
+        }
+      }));
+      checked.push(...results);
+    }
+    const freshSignals = checked.filter(item => !item.exists).map(item => item.signal);
+    duplicates = checked.length - freshSignals.length;
+
     const groups = new Map<string, FractalSignal[]>();
-    for (const signal of signals) {
+    for (const signal of freshSignals) {
       const key = signal.symbol + ":" + signal.direction;
       const list = groups.get(key) ?? [];
       list.push(signal);
       groups.set(key, list);
     }
 
-    let sent = 0, duplicates = 0, failed = 0;
-    const errors: string[] = [];
+    const blocks: { groupKey: string; signals: FractalSignal[]; text: string }[] = [];
     for (const [groupKey, groupSignals] of groups) {
-      const unseen: FractalSignal[] = [];
-      for (const signal of groupSignals) {
-        const exists = await readJson<{ sentAt: string }>("aicfa-telegram/sent/" + signalKey(signal) + ".json");
-        if (exists) duplicates++;
-        else unseen.push(signal);
+      const first = groupSignals[0];
+      const details = groupSignals.map(signal => {
+        const potential = signal.target && signal.potentialPct !== null
+          ? signal.potentialPct.toFixed(2) + "% → " + price(signal.target)
+          : "не рассчитан";
+        const candleQuality = signal.type === "LOW"
+          ? ((signal.pivotGreen ? "зелёная" : "красная") + "/" + (signal.rightGreen ? "зелёная" : "красная"))
+          : ((signal.pivotRed ? "красная" : "зелёная") + "/" + (signal.rightRed ? "красная" : "зелёная"));
+        return signal.timeframe + " · " + signal.levelLabel + " " + price(signal.level) +
+          " · цена " + price(signal.price) + " · потенциал " + potential +
+          " · " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
+          " МСК · свечи " + candleQuality + " · фитиль " + (signal.rejectionWick ? "да" : "нет");
+      });
+      blocks.push({
+        groupKey,
+        signals: groupSignals,
+        text: "AICFA · " + first.type + " / " + first.direction + " · " + first.symbol +
+          "\n" + details.join("\n") +
+          "\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + first.symbol + ".P",
+      });
+    }
+
+    const messageBatches: { text: string; blocks: typeof blocks }[] = [];
+    let currentBlocks: typeof blocks = [];
+    let currentText = "";
+    for (const block of blocks) {
+      const nextText = currentText ? currentText + "\n\n" + block.text : block.text;
+      if (currentText && nextText.length > 3500) {
+        messageBatches.push({ text: currentText, blocks: currentBlocks });
+        currentBlocks = [block];
+        currentText = block.text;
+      } else {
+        currentBlocks.push(block);
+        currentText = nextText;
       }
-      if (!unseen.length) continue;
-      const first = unseen[0];
-      const message = [
-        "AICFA · ФРАКТАЛ " + first.type + " / " + first.direction,
-        "Монета: " + first.symbol,
-        ...unseen.map(signal => [
-          "Таймфрейм: " + signal.timeframe,
-          "Уровень (" + signal.levelLabel + "): " + price(signal.level),
-          "Цена при обнаружении: " + price(signal.price),
-          signal.target && signal.potentialPct !== null
-            ? "Потенциал до противоположного фрактала: " + signal.potentialPct.toFixed(2) + "% · цель " + price(signal.target)
-            : "Потенциал: не рассчитан — противоположный фрактал не найден по нужную сторону цены",
-          "Подтверждён: " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) + " МСК",
-          "Свечи: средняя " + (signal.type === "LOW" ? (signal.pivotGreen ? "зелёная" : "красная") : (signal.pivotRed ? "красная" : "зелёная")) +
-            ", правая " + (signal.type === "LOW" ? (signal.rightGreen ? "зелёная" : "красная") : (signal.rightRed ? "красная" : "зелёная")) +
-            "; длинный фитиль: " + (signal.rejectionWick ? "да" : "нет"),
-        ].join("\n")),
-        "График: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + first.symbol + ".P",
-      ].join("\n\n");
+    }
+    if (currentText) messageBatches.push({ text: currentText, blocks: currentBlocks });
+
+    let messagesSent = 0, signalsSent = 0, failed = 0;
+    const errors: string[] = [];
+    for (let index = 0; index < messageBatches.length; index++) {
+      const batch = messageBatches[index];
       try {
-        await sendTelegram(message);
+        await sendTelegram(batch.text);
         const sentAt = new Date().toISOString();
-        for (const signal of unseen) {
-          await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt, groupKey }), {
-            access: "private", addRandomSuffix: false, contentType: "application/json",
+        const batchSignals = batch.blocks.flatMap(block => block.signals.map(signal => ({ signal, groupKey: block.groupKey })));
+        for (let offset = 0; offset < batchSignals.length; offset += 25) {
+          const writes = batchSignals.slice(offset, offset + 25).map(async item => {
+            try {
+              await put("aicfa-telegram/sent/" + signalKey(item.signal) + ".json", JSON.stringify({ sentAt, groupKey: item.groupKey }), {
+                access: "private", addRandomSuffix: false, contentType: "application/json",
+              });
+            } catch (error) {
+              errors.push("dedupe save " + item.signal.symbol + ": " + (error instanceof Error ? error.message : "write failed"));
+            }
           });
+          await Promise.all(writes);
         }
-        sent++;
+        messagesSent++;
+        signalsSent += batchSignals.length;
       } catch (error) {
         failed++;
-        errors.push(groupKey + ": " + (error instanceof Error ? error.message : "send failed"));
+        errors.push("Telegram batch " + (index + 1) + ": " + (error instanceof Error ? error.message : "send failed"));
       }
+      if (index < messageBatches.length - 1) await new Promise(resolve => setTimeout(resolve, 1000));
     }
 
     return NextResponse.json({
       ok: true, scannedSymbols: batchUniverse.length, eligibleMarketCount: universe.length, batchIndex, batchCount, newFractals: signals.length,
-      messagesSent: sent, duplicateFractals: duplicates, failedMessages: failed, errors,
+      messagesSent, signalsSent, duplicateFractals: duplicates, failedMessages: failed, errors,
     });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Telegram scan failed" }, { status: 500 });
