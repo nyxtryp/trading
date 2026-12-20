@@ -133,10 +133,10 @@ async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
   const empty = new Map<string, SocialSignal>();
   try {
     const [profiles, boosts, takeovers, topBoosts] = await Promise.all([
-      getJson<DexFeedItem[]>(DEX, "/token-profiles/latest/v1", 8000).catch(() => []),
-      getJson<DexFeedItem[]>(DEX, "/token-boosts/latest/v1", 8000).catch(() => []),
-      getJson<DexFeedItem[]>(DEX, "/community-takeovers/latest/v1", 8000).catch(() => []),
-      getJson<DexFeedItem[]>(DEX, "/token-boosts/top/v1", 8000).catch(() => []),
+      getJson<DexFeedItem[]>(DEX, "/token-profiles/latest/v1", 8000, 300).catch(() => []),
+      getJson<DexFeedItem[]>(DEX, "/token-boosts/latest/v1", 8000, 300).catch(() => []),
+      getJson<DexFeedItem[]>(DEX, "/community-takeovers/latest/v1", 8000, 300).catch(() => []),
+      getJson<DexFeedItem[]>(DEX, "/token-boosts/top/v1", 8000, 300).catch(() => []),
     ]);
     const kinds = new Map<string, { chainId: string; address: string; profiles: number; boosts: number; takeovers: number; links: number }>();
     const add = (items: DexFeedItem[], kind: "profiles" | "boosts" | "takeovers") => {
@@ -160,7 +160,7 @@ async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
       const chunks: typeof items[] = [];
       for (let i = 0; i < items.length; i += 30) chunks.push(items.slice(i, i + 30));
       return chunks.map(async chunk => {
-        const pairs = await getJson<DexPair[]>(DEX, `/tokens/v1/${encodeURIComponent(chain)}/${chunk.map(x => x.address).join(",")}`, 9000).catch(() => []);
+        const pairs = await getJson<DexPair[]>(DEX, `/tokens/v1/${encodeURIComponent(chain)}/${chunk.map(x => x.address).join(",")}`, 9000, 300).catch(() => []);
         for (const pair of pairs) {
           const address = pair.baseToken?.address?.toLowerCase();
           const source = chunk.find(x => x.address.toLowerCase() === address);
@@ -186,8 +186,8 @@ export async function GET(request?: Request) {
   try {
     const [exchange, tickers, premiums, socialMap] = await Promise.all([
       getJsonWithRetry<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo", 12000, 3, 3600),
-      getJsonWithRetry<Ticker[]>(API, "/fapi/v1/ticker/24hr"),
-      getJsonWithRetry<{ symbol: string; lastFundingRate: string }[]>(API, "/fapi/v1/premiumIndex").catch(() => []),
+      getJsonWithRetry<Ticker[]>(API, "/fapi/v1/ticker/24hr", 12000, 3, 15),
+      getJsonWithRetry<{ symbol: string; lastFundingRate: string }[]>(API, "/fapi/v1/premiumIndex", 12000, 3, 60).catch(() => []),
       fetchSocialSignals(),
     ]);
     const allowed = new Map(exchange.symbols
@@ -211,11 +211,11 @@ export async function GET(request?: Request) {
     const raw = await pool(universe, 8, async ticker => {
       const symbol = ticker.symbol;
       const [m1, m5, m15, h1, h4, oi] = await Promise.all([
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=700`, 12000, 2),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`, 12000, 2, 900),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`, 12000, 2, 900),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2, 60),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2, 300),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=700`, 12000, 2, 900),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`, 12000, 2, 3600),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`, 12000, 2, 14400),
         getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2, 300).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
@@ -258,7 +258,7 @@ export async function GET(request?: Request) {
     const broadTradeSample = Array.from({ length: 10 }, (_, i) => universe[(sampleStart + i) % universe.length]?.symbol).filter((x): x is string => Boolean(x));
     const tradeSymbols = [...new Set([...topTradeCandidates.map(x => x.symbol), ...broadTradeSample])].slice(0, 30);
     const tradeRows = await pool(tradeSymbols, 6, async symbol => {
-      const trades = await getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`).catch(() => []);
+      const trades = await getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`, 12000, 2, 30).catch(() => []);
       return { symbol, sampled: trades.length > 0, ...largeTradeMetrics(trades) };
     });
     const tradeMap = new Map(tradeRows.filter((x): x is NonNullable<typeof x> => Boolean(x)).map(x => [x.symbol, x]));
