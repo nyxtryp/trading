@@ -6,7 +6,7 @@ export const maxDuration = 60;
 
 type Kline = (string | number)[];
 type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
-type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; higherLows: boolean };
+type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; higherLows: boolean; lowRightGreen: boolean; highRightRed: boolean };
 type FractalMap = { "1m": FractalPoint; "5m": FractalPoint; "15m": FractalPoint; "1h": FractalPoint; "4h": FractalPoint; "1d": FractalPoint };
 type Candidate = {
   symbol: string; price: number; change24h: number; change3h: number; change6h: number; quoteVolume24h: number;
@@ -68,18 +68,26 @@ async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, 
 }
 function closedCandles(data: Kline[]) { return data.slice(0, -1); }
 function findFractals(data: Kline[]): FractalPoint {
+  // Three-candle Bill Williams fractal: one candle left, the pivot, one
+  // fully closed candle right. The still-forming Binance candle is excluded.
   const candles = closedCandles(data);
-  const highs: { price: number; index: number }[] = [];
-  const lows: { price: number; index: number }[] = [];
-  for (let i = 2; i < candles.length - 2; i++) {
+  const highs: { price: number; index: number; rightRed: boolean }[] = [];
+  const lows: { price: number; index: number; rightGreen: boolean }[] = [];
+  for (let i = 1; i < candles.length - 1; i++) {
     const high = number(candles[i][2]);
     const low = number(candles[i][3]);
-    const leftHighs = [number(candles[i - 2][2]), number(candles[i - 1][2])];
-    const rightHighs = [number(candles[i + 1][2]), number(candles[i + 2][2])];
-    const leftLows = [number(candles[i - 2][3]), number(candles[i - 1][3])];
-    const rightLows = [number(candles[i + 1][3]), number(candles[i + 2][3])];
-    if (high > 0 && leftHighs.every(x => high > x) && rightHighs.every(x => high > x)) highs.push({ price: high, index: i });
-    if (low > 0 && leftLows.every(x => low < x) && rightLows.every(x => low < x)) lows.push({ price: low, index: i });
+    const leftHigh = number(candles[i - 1][2]);
+    const rightHigh = number(candles[i + 1][2]);
+    const leftLow = number(candles[i - 1][3]);
+    const rightLow = number(candles[i + 1][3]);
+    const rightOpen = number(candles[i + 1][1]);
+    const rightClose = number(candles[i + 1][4]);
+    if (high > 0 && high > leftHigh && high > rightHigh) {
+      highs.push({ price: high, index: i, rightRed: rightClose < rightOpen });
+    }
+    if (low > 0 && low < leftLow && low < rightLow) {
+      lows.push({ price: low, index: i, rightGreen: rightClose > rightOpen });
+    }
   }
   const latestHigh = highs.at(-1) ?? null;
   const latestLow = lows.at(-1) ?? null;
@@ -89,6 +97,8 @@ function findFractals(data: Kline[]): FractalPoint {
     highAge: latestHigh ? candles.length - 1 - latestHigh.index : null,
     lowAge: latestLow ? candles.length - 1 - latestLow.index : null,
     higherLows: Boolean(latestLow && previousLow && latestLow.price > previousLow.price),
+    lowRightGreen: latestLow?.rightGreen ?? false,
+    highRightRed: latestHigh?.rightRed ?? false,
   };
 }
 function median(values: number[]) {
@@ -262,12 +272,16 @@ export async function GET(request: Request) {
       const nearFractalSupport = fractalSupport.some(level => price <= level * 1.018);
       const nearFractalResistance = fractalResistance.some(level => price >= level * 0.982);
       const risingFractalStructure = [fractals["1m"], fractals["5m"], fractals["15m"], fractals["1h"], fractals["4h"], fractals["1d"]].filter(x => x.higherLows).length >= 2;
-      const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 2 && f.lowAge <= 5 && price >= f.low! * 1.003 && price <= f.low! * 1.08);
+      // A three-candle LOW becomes confirmed as soon as its single right-hand
+      // candle closes. Keep it fresh for the next two candles; price must hold
+      // above the pivot, but we do not demand a large bounce to surface it early.
+      const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 1 && f.lowAge <= 3 && price >= f.low! && price <= f.low! * 1.08);
       const freshFractalTimeframes = freshFractalLows.map(([tf]) => tf);
-      const fractalReversal = freshFractalLows.length > 0 && (change5m > 0 || change15m > 0 || takerBuyRatio >= 0.50);
+      const greenRightFractalCount = freshFractalLows.filter(([, f]) => f.lowRightGreen).length;
+      const fractalReversal = freshFractalLows.length > 0;
       const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
       const fractalSetup = fractalReversal || (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
-      const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(8, 4 + freshFractalLows.length) : 0));
+      const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(6, 3 + freshFractalLows.length) + Math.min(3, greenRightFractalCount * 1.5) + (change5m > 0 ? 1 : 0) + (takerBuyRatio >= 0.53 ? 1 : 0) : 0));
       const closed5 = closedCandles(m5);
       const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
@@ -346,7 +360,7 @@ export async function GET(request: Request) {
         (item.oiChange1h === null || item.oiChange1h <= 0.35);
       const signals: string[] = [];
       if (item.fractalSetup) signals.push("Фрактальная структура: возможное основание/поджатие к подтверждённому уровню на нескольких таймфреймах");
-      if (item.fractalReversal) signals.push(`Свежий подтверждённый фрактал LOW и отскок на ТФ: ${item.freshFractalTimeframes.join(", ")}. Ранний разворотный сценарий — проверять удержание и покупателей.`);
+      if (item.fractalReversal) signals.push(`Свежий LOW-фрактал (3 свечи) на ТФ: ${item.freshFractalTimeframes.join(", ")}. Правая свеча зелёная на ${item.freshFractalTimeframes.filter(tf => item.fractals[tf as keyof FractalMap].lowRightGreen).join(", ") || "нет ТФ"}; цвет усиливает оценку, но не является условием фрактала.`);
       if (item.fractals["15m"].higherLows || item.fractals["1h"].higherLows) signals.push("Фрактальные минимумы повышаются на 15m/1h — структура покупателей улучшается");
       if (item.fractals["5m"].high !== null && item.price > item.fractals["5m"].high) signals.push("Цена выше последнего подтверждённого фрактального максимума 5m");
       const personalSignals = item.baselineStats?.signals ?? [];
