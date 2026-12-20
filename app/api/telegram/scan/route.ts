@@ -150,8 +150,20 @@ export async function POST() {
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => s.symbol));
     const universe = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000);
+    // Keep five-minute coverage across the full liquid universe. Rotate the
+    // four slower timeframes through the 40 deepest + 200 additional markets.
+    const core = [...universe].sort((a, b) => num(b.quoteVolume) - num(a.quoteVolume)).slice(0, 40);
+    const coreSymbols = new Set(core.map(t => t.symbol));
+    const rotating = universe.filter(t => !coreSymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
+    const rotationSize = 200;
+    const rotationSlot = Math.floor(Date.now() / (10 * 60 * 1000));
+    const rotationOffset = rotating.length ? (rotationSlot * rotationSize) % rotating.length : 0;
+    const rotatingSlice = Array.from({ length: Math.min(rotationSize, rotating.length) }, (_, i) => rotating[(rotationOffset + i) % rotating.length]);
+    const olderUniverse = [...core, ...rotatingSlice];
+    const olderSymbols = new Set(olderUniverse.map(t => t.symbol));
     const signals = (await pool(universe, 12, async ticker => {
-      const results = await Promise.all(intervals.map(async timeframe => {
+      const requestedIntervals: Interval[] = olderSymbols.has(ticker.symbol) ? intervals : ["5m"];
+      const results = await Promise.all(requestedIntervals.map(async timeframe => {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
           return [timeframe, detectFractals(data)] as const;
@@ -244,7 +256,7 @@ export async function POST() {
     }
 
     return NextResponse.json({
-      ok: true, scannedSymbols: universe.length, newFractals: signals.length,
+      ok: true, scannedSymbols: universe.length, olderTimeframeSymbols: olderUniverse.length, newFractals: signals.length,
       messagesSent: sent, duplicateFractals: duplicates, failedMessages: failed, errors,
     });
   } catch (error) {
