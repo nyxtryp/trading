@@ -76,10 +76,10 @@ export async function saveBaselineSamples(samples: BaselineSample[], checkedAt: 
   let batches = 0;
   for (let offset = 0; offset < valid.length; offset += batchSize) {
     const batch = valid.slice(offset, offset + batchSize);
-    const current = await redis.hmget<Record<string, string>>(KEY, ...batch.map(x => x.symbol));
+    const current = await redis.hmget<(string | null)[]>(KEY, ...batch.map(x => x.symbol));
     const updates: Record<string, string> = {};
     for (const sample of batch) {
-      const rows = parseRows(current?.[sample.symbol]).filter(row => Number(row[0]) >= cutoff);
+      const rows = parseRows(current?.[batch.indexOf(sample)]).filter(row => Number(row[0]) >= cutoff);
       const row = [
         bucket,
         Number(sample.volume1m.toFixed(3)),
@@ -111,9 +111,9 @@ export async function calculateBaselineStats(samples: BaselineSample[], checkedA
 
   for (let offset = 0; offset < valid.length; offset += batchSize) {
     const batch = valid.slice(offset, offset + batchSize);
-    const stored = await redis.hmget<Record<string, string>>(KEY, ...batch.map(x => x.symbol));
+    const stored = await redis.hmget<(string | null)[]>(KEY, ...batch.map(x => x.symbol));
     for (const sample of batch) {
-      const rows = parseRows(stored?.[sample.symbol]);
+      const rows = parseRows(stored?.[batch.indexOf(sample)]);
       const history = rows.filter(row => Number(row[0]) >= cutoff && Number(row[0]) < bucket);
       const columns = Array.from({ length: 6 }, () => [] as number[]);
       for (const row of history) {
