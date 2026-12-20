@@ -102,13 +102,13 @@ export default function CoinSearchPage() {
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div><h1>Охота за ранними пампами</h1>
       <p>Сканер сам ищет ранние движения на Binance Futures и поднимает самые интересные монеты наверх. Тебе достаточно посмотреть короткую рекомендацию: присмотреться, ждать входа или не входить.</p>
       <button className="primary scan-button" onClick={scan} disabled={loading}>{loading ? <><span className="spinner" /> Проверяю рынок…</> : <><span>⌕</span> Найти ранние аномалии</>}</button>
-      <div className="scan-foot">{lastRun ? `Обновлено: ${new Date(lastRun).toLocaleString("ru-RU")} · проверка каждую минуту` : "Первый поиск запускается автоматически. Дальше список обновляется каждую минуту."}</div>
+      <div className="scan-foot">{lastRun ? `Обновлено: ${new Date(lastRun).toLocaleString("ru-RU")} · проверка каждую минуту; таймфреймы обновляются по своему интервалу` : "Первый поиск запускается автоматически. Дальше список проверяется каждую минуту; свечи 1m, 5m, 15m, 1h и 4h обновляются независимо."}</div>
       {error && <div className="scan-error">{error}</div>}
     </section>
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю ротационную выборку активных рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
     {result && !loading && <>
       <section className="scan-result-head"><div><div className="eyebrow">СЕЙЧАС НА РЫНКЕ</div><h2>Монеты для наблюдения</h2><p>Сверху — сигналы, подтверждённые последним поиском. Старые находки остаются ниже, пока не истекут.</p></div><div className="result-count"><b>{result.currentCandidateCount ?? result.candidates.length}</b><span>сейчас</span></div></section>
-      {result.candidates.length === 0 ? <section className="panel empty-result"><b>Подходящих сигналов пока нет</b><p>Автопоиск продолжится через три минуты. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
+      {result.candidates.length === 0 ? <section className="panel empty-result"><b>Подходящих сигналов пока нет</b><p>Автопоиск продолжится примерно через минуту. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
           const saved = coin as SavedCandidate;
           const expanded = expandedSymbol === coin.symbol;
