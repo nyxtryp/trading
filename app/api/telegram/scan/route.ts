@@ -211,7 +211,7 @@ export async function POST() {
     const universe = tickers
       .filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000)
       .sort((a, b) => num(b.quoteVolume) - num(a.quoteVolume))
-      .slice(0, 200);
+      .slice(0, 100);
     // Keep the Telegram universe bounded and scan every selected liquid contract on every alert timeframe.
     const olderSymbols = new Set(universe.map(t => t.symbol));
 
@@ -291,7 +291,7 @@ export async function POST() {
     );
     // Keep each serverless invocation comfortably below Vercel's 60-second limit.
     // Unsent signals are not marked as sent and remain eligible on the next 5-minute scan.
-    const MAX_SIGNALS_PER_RUN = 8;
+    const MAX_SIGNALS_PER_RUN = 5;
     const batchSignals = orderedSignals.slice(0, MAX_SIGNALS_PER_RUN);
 
     let messagesSent = 0, signalsSent = 0, failed = 0, imageFallbacks = 0;
