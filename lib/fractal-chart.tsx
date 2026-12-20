@@ -59,7 +59,7 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
 
   const line = (value: number, color: string, label: string, top: number, dashed = false) => (
     <div key={label} style={{ position: "absolute", left: plotLeft, top, width: plotWidth, height: 1, borderTop: dashed ? `2px dashed ${color}` : `2px solid ${color}` }}>
-      <div style={{ position: "absolute", right: 0, top: -19, padding: "4px 8px", borderRadius: 5, background: color, color: "#071018", fontSize: 13, fontWeight: 800 }}>{label} {fmt(value)}</div>
+      <div style={{ display: "flex", position: "absolute", right: 0, top: -19, padding: "4px 8px", borderRadius: 5, background: color, color: "#071018", fontSize: 13, fontWeight: 800 }}>{label} {fmt(value)}</div>
     </div>
   );
 
