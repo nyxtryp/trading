@@ -232,77 +232,40 @@ export async function POST() {
     const freshSignals = checked.filter(item => !item.exists).map(item => item.signal);
     const duplicates = checked.length - freshSignals.length;
 
-    const groups = new Map<string, FractalSignal[]>();
-    for (const signal of freshSignals) {
-      const key = signal.symbol + ":" + signal.direction;
-      const list = groups.get(key) ?? [];
-      list.push(signal);
-      groups.set(key, list);
-    }
-
-    const blocks: { groupKey: string; signals: FractalSignal[]; text: string }[] = [];
-    for (const [groupKey, groupSignals] of groups) {
-      const first = groupSignals[0];
-      const details = groupSignals.map(signal => {
-        const candleQuality = signal.type === "LOW" ? "зелёная/зелёная" : "красная/красная";
-        return signal.timeframe + " · " + signal.levelLabel + " " + price(signal.level) +
-          " · цена " + price(signal.price) + " · потенциал " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
-          " · " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
-          " МСК · свечи " + candleQuality + " · фитиль ≥35%";
-      });
-      blocks.push({
-        groupKey,
-        signals: groupSignals,
-        text: "AICFA · " + first.type + " / " + first.direction + " · " + first.symbol +
-          "\n" + details.join("\n") +
-          "\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + first.symbol + ".P",
-      });
-    }
-
-    const messageBatches: { text: string; blocks: typeof blocks }[] = [];
-    let currentBlocks: typeof blocks = [];
-    let currentText = "";
-    for (const block of blocks) {
-      const nextText = currentText ? currentText + "\n\n" + block.text : block.text;
-      if (currentText && nextText.length > 3500) {
-        messageBatches.push({ text: currentText, blocks: currentBlocks });
-        currentBlocks = [block];
-        currentText = block.text;
-      } else {
-        currentBlocks.push(block);
-        currentText = nextText;
-      }
-    }
-    if (currentText) messageBatches.push({ text: currentText, blocks: currentBlocks });
+    // Send every fresh fractal as its own Telegram message; never bundle signals.
+    const orderedSignals = [...freshSignals].sort((a, b) =>
+      new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
+    );
 
     let messagesSent = 0, signalsSent = 0, failed = 0;
     const errors: string[] = [];
-    for (let index = 0; index < messageBatches.length; index++) {
-      const batch = messageBatches[index];
+    for (let index = 0; index < orderedSignals.length; index++) {
+      const signal = orderedSignals[index];
+      const candleQuality = signal.type === "LOW" ? "зелёная/зелёная" : "красная/красная";
+      const message =
+        "AICFA · " + signal.type + " / " + signal.direction + " · " + signal.symbol +
+        "\\nТаймфрейм: " + signal.timeframe +
+        "\\nУровень: " + signal.levelLabel + " " + price(signal.level) +
+        "\\nЦена при сигнале: " + price(signal.price) +
+        "\\nПотенциал: " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
+        "\\nПодтверждён: " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
+        " МСК" +
+        "\\nСвечи: " + candleQuality + " · фитиль ≥35%" +
+        "\\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + signal.symbol + ".P";
       try {
-        const recipientFailures = await sendTelegram(batch.text);
+        const recipientFailures = await sendTelegram(message);
         if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
-        const sentAt = new Date().toISOString();
-        const batchSignals = batch.blocks.flatMap(block => block.signals.map(signal => ({ signal, groupKey: block.groupKey })));
-        for (let offset = 0; offset < batchSignals.length; offset += 25) {
-          const writes = batchSignals.slice(offset, offset + 25).map(async item => {
-            try {
-              await put("aicfa-telegram/sent/" + signalKey(item.signal) + ".json", JSON.stringify({ sentAt, groupKey: item.groupKey }), {
-                access: "private", addRandomSuffix: false, contentType: "application/json",
-              });
-            } catch (error) {
-              errors.push("dedupe save " + item.signal.symbol + ": " + (error instanceof Error ? error.message : "write failed"));
-            }
-          });
-          await Promise.all(writes);
-        }
+        await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt: new Date().toISOString() }), {
+          access: "private", addRandomSuffix: false, contentType: "application/json",
+        });
         messagesSent++;
-        signalsSent += batchSignals.length;
+        signalsSent++;
       } catch (error) {
         failed++;
-        errors.push("Telegram batch " + (index + 1) + ": " + (error instanceof Error ? error.message : "send failed"));
+        errors.push("Telegram signal " + signal.symbol + " " + signal.timeframe + ": " + (error instanceof Error ? error.message : "send failed"));
       }
-      if (index < messageBatches.length - 1) await new Promise(resolve => setTimeout(resolve, 1000));
+      // Stay comfortably below Telegram's per-chat message rate limit.
+      if (index < orderedSignals.length - 1) await new Promise(resolve => setTimeout(resolve, 1200));
     }
 
     return NextResponse.json({
