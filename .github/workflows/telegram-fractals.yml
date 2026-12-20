@@ -2,7 +2,7 @@ name: AICFA Telegram fractals
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/15 * * * *"
   workflow_dispatch:
 
 concurrency:
@@ -14,13 +14,15 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 2
     steps:
-      - name: Scan Binance fractals and send Telegram alerts
+      - name: Scan Binance fractals in bounded batches
         env:
           AICFA_SCAN_URL: https://www.aicfa.ru/api/telegram/scan
         run: |
           set -euo pipefail
-          curl --fail-with-body --silent --show-error \
-            --request POST \
-            --max-time 65 \
-            --retry 1 \
-            "$AICFA_SCAN_URL"
+          for batch in 0 1 2; do
+            echo "Scanning market batch $batch"
+            curl --fail-with-body --silent --show-error \
+              --request POST \
+              --max-time 65 \
+              "$AICFA_SCAN_URL?batch=$batch"
+          done
