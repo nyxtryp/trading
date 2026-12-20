@@ -6,6 +6,8 @@ export const maxDuration = 60;
 
 type Kline = (string | number)[];
 type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
+type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; higherLows: boolean };
+type FractalMap = { "1m": FractalPoint; "5m": FractalPoint; "15m": FractalPoint; "1h": FractalPoint; "4h": FractalPoint };
 type Candidate = {
   symbol: string; price: number; change24h: number; change3h: number; change6h: number; quoteVolume24h: number;
   volumeRatio1m: number; volumeRatio5m: number; volumeRatio15m: number; sustainedVolumeRatio: number;
@@ -16,7 +18,7 @@ type Candidate = {
   entry: number; stop: number; target: number; structure: string;
   stage: "early" | "pre-pump" | "impulse" | "pullback" | "extended" | "bearish" | "absorption";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
-  extension15m: number; social: SocialSignal;
+  extension15m: number; social: SocialSignal; fractals: FractalMap; fractalSetup: boolean; fractalScore: number;
   personalBaselineScore?: number; baselineSamples?: number; relativeVolume1m?: number | null; relativeVolume5m?: number | null; relativeVolume15m?: number | null; baselineSignals?: string[];
 };
 type Ticker = { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string };
@@ -65,6 +67,30 @@ async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, 
   throw lastError instanceof Error ? lastError : new Error("Market data request failed");
 }
 function closedCandles(data: Kline[]) { return data.slice(0, -1); }
+function findFractals(data: Kline[]): FractalPoint {
+  const candles = closedCandles(data);
+  const highs: { price: number; index: number }[] = [];
+  const lows: { price: number; index: number }[] = [];
+  for (let i = 2; i < candles.length - 2; i++) {
+    const high = number(candles[i][2]);
+    const low = number(candles[i][3]);
+    const leftHighs = [number(candles[i - 2][2]), number(candles[i - 1][2])];
+    const rightHighs = [number(candles[i + 1][2]), number(candles[i + 2][2])];
+    const leftLows = [number(candles[i - 2][3]), number(candles[i - 1][3])];
+    const rightLows = [number(candles[i + 1][3]), number(candles[i + 2][3])];
+    if (high > 0 && leftHighs.every(x => high > x) && rightHighs.every(x => high > x)) highs.push({ price: high, index: i });
+    if (low > 0 && leftLows.every(x => low < x) && rightLows.every(x => low < x)) lows.push({ price: low, index: i });
+  }
+  const latestHigh = highs.at(-1) ?? null;
+  const latestLow = lows.at(-1) ?? null;
+  const previousLow = lows.at(-2) ?? null;
+  return {
+    high: latestHigh?.price ?? null, low: latestLow?.price ?? null,
+    highAge: latestHigh ? candles.length - 1 - latestHigh.index : null,
+    lowAge: latestLow ? candles.length - 1 - latestLow.index : null,
+    higherLows: Boolean(latestLow && previousLow && latestLow.price > previousLow.price),
+  };
+}
 function median(values: number[]) {
   if (!values.length) return 0;
   const sorted = [...values].sort((a, b) => a - b);
@@ -229,6 +255,15 @@ export async function GET(request: Request) {
       const takerBuyRatio = aggregateBuyRatio(m5), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
       const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0 ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
+      const fractals: FractalMap = { "1m": findFractals(m1), "5m": findFractals(m5), "15m": findFractals(m15), "1h": findFractals(h1), "4h": findFractals(h4) };
+      const fractalSupport = [fractals["5m"].low, fractals["15m"].low, fractals["1h"].low, fractals["4h"].low].filter((x): x is number => x !== null && x < price);
+      const fractalResistance = [fractals["5m"].high, fractals["15m"].high, fractals["1h"].high, fractals["4h"].high].filter((x): x is number => x !== null && x > price);
+      const nearFractalSupport = fractalSupport.some(level => price <= level * 1.018);
+      const nearFractalResistance = fractalResistance.some(level => price >= level * 0.982);
+      const risingFractalStructure = [fractals["5m"], fractals["15m"], fractals["1h"]].filter(x => x.higherLows).length >= 2;
+      const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
+      const fractalSetup = (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
+      const fractalScore = Math.min(12, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0));
       const closed5 = closedCandles(m5);
       const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
@@ -246,7 +281,7 @@ export async function GET(request: Request) {
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
         sustainedRise || smoothTrend || steadyRise || multiHourTrend || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
-      return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly, multiHourTrend };
+      return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, multiHourTrend };
     });
     const marketRows = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     const tradePriority = (item: (typeof marketRows)[number]) =>
@@ -306,6 +341,9 @@ export async function GET(request: Request) {
       const absorption = !bearish && !pullback && strongActivity && buyerDominance && weakPriceResponse &&
         (item.oiChange1h === null || item.oiChange1h <= 0.35);
       const signals: string[] = [];
+      if (item.fractalSetup) signals.push("Фрактальная структура: возможное основание/поджатие к подтверждённому уровню на нескольких таймфреймах");
+      if (item.fractals["15m"].higherLows || item.fractals["1h"].higherLows) signals.push("Фрактальные минимумы повышаются на 15m/1h — структура покупателей улучшается");
+      if (item.fractals["5m"].high !== null && item.price > item.fractals["5m"].high) signals.push("Цена выше последнего подтверждённого фрактального максимума 5m");
       const personalSignals = item.baselineStats?.signals ?? [];
       if (personalSignals.length) signals.push(...personalSignals.map(signal => `Личная норма: ${signal}`));
       if (item.v1 >= 1.6) signals.push(`Объём 1m: ${round(item.v1, 1)}× от медианы часа`);
@@ -330,7 +368,7 @@ export async function GET(request: Request) {
       const oiScore = item.oiChange1h === null || item.change1h <= 0 || item.change15m <= 0 ? 0 : Math.min(18, Math.max(0, item.oiChange1h) * 4);
       const buyerScore = Math.max(0, Math.min(16, (item.takerBuyRatio - 0.5) * 100));
       const momentumScore = Math.min(12, Math.max(0, item.change1m * 5 + item.change5m * 1.5 + item.change15m));
-      const structureScore = (item.nearResistance ? 4 : 0) + (item.nearSupport ? 2 : 0) + (item.breakout ? 2 : 0);
+      const structureScore = (item.nearResistance ? 4 : 0) + (item.nearSupport ? 2 : 0) + (item.breakout ? 2 : 0) + item.fractalScore;
       const socialScore = item.social.score;
       const largeTradeScore = item.largeTradeCount >= 2 && item.largeBuyShare >= 0.6 ? Math.min(12, item.largeTradeCount * 1.5 + item.largeTradeVolumeRatio * 20) : 0;
       const compressionScore = item.compression1h <= 0.5 && item.compression4h <= 0.5 ? 7 : 0;
@@ -351,7 +389,7 @@ export async function GET(request: Request) {
         (item.largeTradeCount >= 2 && item.largeTradeVolumeRatio >= 0.12 && item.largeBuyShare >= 0.62) ||
         item.social.score >= 4;
       // Trend/structure alone must not make a quiet coin look like a strong pump candidate.
-      const score = Math.max(0, Math.min(hasRealActivity ? 100 : 44, rawScore));
+      const score = Math.max(0, Math.min(hasRealActivity ? 100 : item.fractalSetup ? 58 : 44, rawScore));
       const longConfirmed = !bearish && !pullback && !extended && item.breakout &&
         item.change1h > 0 && item.change15m > 0 && item.change5m > 0 &&
         item.takerBuyRatio >= 0.53 &&
@@ -381,7 +419,7 @@ export async function GET(request: Request) {
           "5m": item.change5m > 0 ? "Рост" : "Слабость/снижение",
           "1m": item.change1m > 0 ? "Рост" : "Слабость/снижение",
         },
-        extension15m: round(item.change15m), social: item.social,
+        extension15m: round(item.change15m), social: item.social, fractals: item.fractals, fractalSetup: item.fractalSetup, fractalScore: item.fractalScore,
         personalBaselineScore, baselineSamples: item.baselineStats?.count ?? 0,
         relativeVolume1m: item.baselineStats?.relativeVolume1m ?? null,
         relativeVolume5m: item.baselineStats?.relativeVolume5m ?? null,
