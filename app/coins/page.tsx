@@ -92,7 +92,7 @@ export default function CoinSearchPage() {
 
   useEffect(() => {
     const first = window.setTimeout(() => { void scan(); }, 1500);
-    const interval = window.setInterval(() => { void scan(); }, 180000);
+    const interval = window.setInterval(() => { void scan(); }, 60000);
     return () => { window.clearTimeout(first); window.clearInterval(interval); };
   }, []);
 
@@ -102,7 +102,7 @@ export default function CoinSearchPage() {
       <div className="eyebrow">BINANCE USDⓈ-M FUTURES</div><h1>Охота за ранними пампами</h1>
       <p>Сканер сам ищет ранние движения на Binance Futures и поднимает самые интересные монеты наверх. Тебе достаточно посмотреть короткую рекомендацию: присмотреться, ждать входа или не входить.</p>
       <button className="primary scan-button" onClick={scan} disabled={loading}>{loading ? <><span className="spinner" /> Проверяю рынок…</> : <><span>⌕</span> Найти ранние аномалии</>}</button>
-      <div className="scan-foot">{lastRun ? `Обновлено: ${new Date(lastRun).toLocaleString("ru-RU")} · проверка каждые 3 минуты` : "Первый поиск запускается автоматически. Дальше список обновляется каждые 3 минуты."}</div>
+      <div className="scan-foot">{lastRun ? `Обновлено: ${new Date(lastRun).toLocaleString("ru-RU")} · проверка каждую минуту` : "Первый поиск запускается автоматически. Дальше список обновляется каждую минуту."}</div>
       {error && <div className="scan-error">{error}</div>}
     </section>
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю ротационную выборку активных рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
