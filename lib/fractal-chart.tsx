@@ -33,8 +33,6 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
   const step = plotWidth / Math.max(candles.length, 1);
   const candleWidth = Math.max(8, Math.min(20, step * 0.56));
   const pivotIndex = candles.length - 2;
-  const pivot = candles[pivotIndex];
-  const right = candles[pivotIndex + 1];
   const isLong = input.direction === "LONG";
   const accent = isLong ? "#27d6a0" : "#ff657a";
   const confirmed = new Date(input.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
