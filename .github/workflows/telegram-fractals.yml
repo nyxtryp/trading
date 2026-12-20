@@ -16,7 +16,7 @@ jobs:
     steps:
       - name: Scan Binance fractals and send Telegram alerts
         env:
-          AICFA_SCAN_URL: https://trading-nyxtryp1.vercel.app/api/telegram/scan
+          AICFA_SCAN_URL: https://www.aicfa.ru/api/telegram/scan
         run: |
           set -euo pipefail
           curl --fail-with-body --silent --show-error \
