@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { get, put } from "@vercel/blob";
+import { readTelegramRecipients } from "@/lib/telegram-access";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -109,18 +110,26 @@ function signalKey(signal: FractalSignal) {
   return [signal.symbol, signal.timeframe, signal.type, signal.confirmedAt].join("_");
 }
 
-async function sendTelegram(message: string) {
+async function sendTelegram(message: string): Promise<string[]> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
-  const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) throw new Error("Telegram credentials are not configured");
-  const response = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ chat_id: chatId, text: message, disable_web_page_preview: true }),
-    signal: AbortSignal.timeout(12000),
-  });
-  const result = await response.json() as { ok?: boolean; description?: string };
-  if (!response.ok || !result.ok) throw new Error(result.description || ("Telegram HTTP " + response.status));
+  const ownerChatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !ownerChatId) throw new Error("Telegram credentials are not configured");
+  const recipients = await readTelegramRecipients(ownerChatId);
+  const failed: string[] = [];
+  for (const chatId of recipients) {
+    const response = await fetch("https://api.telegram.org/bot" + token + "/sendMessage", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, text: message, disable_web_page_preview: true }),
+      signal: AbortSignal.timeout(12000),
+    });
+    const result = await response.json() as { ok?: boolean; description?: string };
+    if (!response.ok || !result.ok) {
+      if (chatId === ownerChatId) throw new Error(result.description || ("Telegram HTTP " + response.status));
+      failed.push(chatId + ": " + (result.description || ("HTTP " + response.status)));
+    }
+  }
+  return failed;
 }
 
 export async function POST() {
@@ -274,7 +283,8 @@ export async function POST() {
     for (let index = 0; index < messageBatches.length; index++) {
       const batch = messageBatches[index];
       try {
-        await sendTelegram(batch.text);
+        const recipientFailures = await sendTelegram(batch.text);
+        if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
         const sentAt = new Date().toISOString();
         const batchSignals = batch.blocks.flatMap(block => block.signals.map(signal => ({ signal, groupKey: block.groupKey })));
         for (let offset = 0; offset < batchSignals.length; offset += 25) {
