@@ -6,7 +6,7 @@ export const maxDuration = 60;
 
 type Kline = (string | number)[];
 type SocialSignal = { profiles: number; boosts: number; takeovers: number; links: number; score: number };
-type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; higherLows: boolean; lowPivotGreen: boolean; lowRightGreen: boolean; highPivotRed: boolean; highRightRed: boolean; lowRejectionWick: boolean; highRejectionWick: boolean };
+type FractalPoint = { high: number | null; low: number | null; highAge: number | null; lowAge: number | null; highConfirmedAt: string | null; lowConfirmedAt: string | null; higherLows: boolean; lowPivotGreen: boolean; lowRightGreen: boolean; highPivotRed: boolean; highRightRed: boolean; lowRejectionWick: boolean; highRejectionWick: boolean };
 type FractalMap = { "1m": FractalPoint; "5m": FractalPoint; "15m": FractalPoint; "1h": FractalPoint; "4h": FractalPoint; "1d": FractalPoint };
 type Candidate = {
   symbol: string; price: number; change24h: number; change3h: number; change6h: number; quoteVolume24h: number;
@@ -71,8 +71,8 @@ function findFractals(data: Kline[]): FractalPoint {
   // Three-candle pivot, confirmed only after the right candle closes.
   // Candle colors and wick size grade quality; they never gate geometry.
   const candles = closedCandles(data);
-  const highs: { price: number; index: number; pivotRed: boolean; rightRed: boolean; rejectionWick: boolean }[] = [];
-  const lows: { price: number; index: number; pivotGreen: boolean; rightGreen: boolean; rejectionWick: boolean }[] = [];
+  const highs: { price: number; index: number; confirmedAt: string; pivotRed: boolean; rightRed: boolean; rejectionWick: boolean }[] = [];
+  const lows: { price: number; index: number; confirmedAt: string; pivotGreen: boolean; rightGreen: boolean; rejectionWick: boolean }[] = [];
   for (let i = 1; i < candles.length - 1; i++) {
     const pivot = candles[i], right = candles[i + 1];
     const open = number(pivot[1]), high = number(pivot[2]), low = number(pivot[3]), close = number(pivot[4]);
@@ -82,12 +82,14 @@ function findFractals(data: Kline[]): FractalPoint {
     const range = high - low;
     const upperWickRatio = range > 0 ? (high - Math.max(open, close)) / range : 0;
     const lowerWickRatio = range > 0 ? (Math.min(open, close) - low) / range : 0;
-    if (high > 0 && high > leftHigh && high > rightHigh) highs.push({ price: high, index: i, pivotRed: close < open, rightRed: rightClose < rightOpen, rejectionWick: upperWickRatio >= 0.35 });
-    if (low > 0 && low < leftLow && low < rightLow) lows.push({ price: low, index: i, pivotGreen: close > open, rightGreen: rightClose > rightOpen, rejectionWick: lowerWickRatio >= 0.35 });
+    const confirmedAt = new Date(number(right[6])).toISOString();
+    if (high > 0 && high > leftHigh && high > rightHigh) highs.push({ price: high, index: i, confirmedAt, pivotRed: close < open, rightRed: rightClose < rightOpen, rejectionWick: upperWickRatio >= 0.35 });
+    if (low > 0 && low < leftLow && low < rightLow) lows.push({ price: low, index: i, confirmedAt, pivotGreen: close > open, rightGreen: rightClose > rightOpen, rejectionWick: lowerWickRatio >= 0.35 });
   }
   const latestHigh = highs.at(-1) ?? null, latestLow = lows.at(-1) ?? null, previousLow = lows.at(-2) ?? null;
   return {
     high: latestHigh?.price ?? null, low: latestLow?.price ?? null,
+    highConfirmedAt: latestHigh?.confirmedAt ?? null, lowConfirmedAt: latestLow?.confirmedAt ?? null,
     highAge: latestHigh ? candles.length - 1 - latestHigh.index : null,
     lowAge: latestLow ? candles.length - 1 - latestLow.index : null,
     higherLows: Boolean(latestLow && previousLow && latestLow.price > previousLow.price),
@@ -299,6 +301,37 @@ export async function GET(request: Request) {
       return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, fractalReversal, freshFractalTimeframes, bullishRejectionTimeframes, bearishRejectionTimeframes, multiHourTrend };
     });
     const marketRows = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
+    // Telegram alerts are based on newly confirmed three-candle pivots, not on
+    // the anomaly ranking. Include every symbol in this pass and only the
+    // configured alert timeframes (1m is intentionally excluded).
+    const alertTimeframes = ["5m", "15m", "1h", "4h", "1d"] as const;
+    const fractalSignals = marketRows.flatMap(item => alertTimeframes.flatMap(timeframe => {
+      const fractal = item.fractals[timeframe];
+      const signals = [];
+      if (fractal.low !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt) {
+        const target = fractal.high !== null && fractal.high > item.price ? fractal.high : null;
+        signals.push({
+          symbol: item.symbol, type: "LOW", direction: "LONG", timeframe,
+          level: fractal.low, levelLabel: "Поддержка", price: item.price,
+          target, potentialPct: target ? (target / item.price - 1) * 100 : null,
+          confirmedAt: fractal.lowConfirmedAt,
+          pivotGreen: fractal.lowPivotGreen, rightGreen: fractal.lowRightGreen,
+          rejectionWick: fractal.lowRejectionWick,
+        });
+      }
+      if (fractal.high !== null && fractal.highAge === 1 && fractal.highConfirmedAt) {
+        const target = fractal.low !== null && fractal.low < item.price ? fractal.low : null;
+        signals.push({
+          symbol: item.symbol, type: "HIGH", direction: "SHORT", timeframe,
+          level: fractal.high, levelLabel: "Сопротивление", price: item.price,
+          target, potentialPct: target ? (item.price / target - 1) * 100 : null,
+          confirmedAt: fractal.highConfirmedAt,
+          pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
+          rejectionWick: fractal.highRejectionWick,
+        });
+      }
+      return signals;
+    }));
     const tradePriority = (item: (typeof marketRows)[number]) =>
       Math.max(item.v1 / 2.2, item.v5 / 1.65, item.v15 / 1.55, item.sustainedVolumeRatio / 1.45) * 4 +
       Math.max(0, item.change3h) * 0.8 + Math.max(0, item.oiChange1h ?? 0) * 0.7 +
@@ -452,6 +485,7 @@ export async function GET(request: Request) {
       checkedAt, source: "Binance USDⓈ-M Futures + free DexScreener discovery feeds",
       universeSize: universe.length, eligibleMarketCount, rotationOffset, scannedCount: processedCount, requestedCount: universe.length,
       totalCandidateCount: candidates.length, hiddenCandidateCount: Math.max(0, candidates.length - selectedCandidates.length),
+      fractalSignals,
       unavailableCount: Math.max(0, universe.length - processedCount), candidates: selectedCandidates,
       priceSnapshots: withOi.map(item => ({ symbol: item.symbol, price: item.price })),
       baselineSamples: withOi.map(item => ({ symbol: item.symbol, price: item.price, volume1m: round(item.v1, 3), volume5m: round(item.v5, 3), volume15m: round(item.v15, 3), sustainedVolume: round(item.sustainedVolumeRatio, 3), oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h, 3), takerBuyRatio: round(item.takerBuyRatio, 4), change1h: round(item.change1h, 3), socialScore: item.social.score, largeBuyShare: item.largeTradeSampled ? round(item.largeBuyShare, 3) : null })),
