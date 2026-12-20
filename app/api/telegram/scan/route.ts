@@ -123,7 +123,7 @@ async function sendTelegram(message: string) {
   if (!response.ok || !result.ok) throw new Error(result.description || ("Telegram HTTP " + response.status));
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   try {
     if (!process.env.BLOB_READ_WRITE_TOKEN) {
       return NextResponse.json({ error: "Vercel Blob is not configured" }, { status: 500 });
@@ -132,7 +132,11 @@ export async function POST() {
       return NextResponse.json({ error: "Telegram credentials are not configured" }, { status: 500 });
     }
 
-    const lockPath = "aicfa-telegram/control/last-run.json";
+    const url = new URL(request.url);
+    const batchCount = 3;
+    const parsedBatch = Number.parseInt(url.searchParams.get("batch") || "0", 10);
+    const batchIndex = Number.isFinite(parsedBatch) ? Math.min(batchCount - 1, Math.max(0, parsedBatch)) : 0;
+    const lockPath = "aicfa-telegram/control/last-run-" + batchIndex + ".json";
     const previous = await readJson<{ startedAt: number }>(lockPath);
     const now = Date.now();
     if (previous && now - previous.startedAt < 4 * 60 * 1000) {
@@ -150,20 +154,13 @@ export async function POST() {
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => s.symbol));
     const universe = tickers.filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000);
-    // Keep five-minute coverage across the full liquid universe. Rotate the
-    // four slower timeframes through the 40 deepest + 200 additional markets.
-    const core = [...universe].sort((a, b) => num(b.quoteVolume) - num(a.quoteVolume)).slice(0, 40);
-    const coreSymbols = new Set(core.map(t => t.symbol));
-    const rotating = universe.filter(t => !coreSymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
-    const rotationSize = 200;
-    const rotationSlot = Math.floor(Date.now() / (10 * 60 * 1000));
-    const rotationOffset = rotating.length ? (rotationSlot * rotationSize) % rotating.length : 0;
-    const rotatingSlice = Array.from({ length: Math.min(rotationSize, rotating.length) }, (_, i) => rotating[(rotationOffset + i) % rotating.length]);
-    const olderUniverse = [...core, ...rotatingSlice];
-    const olderSymbols = new Set(olderUniverse.map(t => t.symbol));
-    const signals = (await pool(universe, 12, async ticker => {
-      const requestedIntervals: Interval[] = olderSymbols.has(ticker.symbol) ? intervals : ["5m"];
-      const results = await Promise.all(requestedIntervals.map(async timeframe => {
+    // Split the liquid Binance universe into three bounded invocations.
+    // GitHub Actions calls each batch sequentially, so every invocation stays
+    // comfortably below Vercel's 60-second function ceiling.
+    const batchSize = Math.ceil(universe.length / batchCount);
+    const batchUniverse = universe.slice(batchIndex * batchSize, (batchIndex + 1) * batchSize);
+    const signals = (await pool(batchUniverse, 12, async ticker => {
+      const results = await Promise.all(intervals.map(async timeframe => {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
           return [timeframe, detectFractals(data)] as const;
@@ -178,7 +175,7 @@ export async function POST() {
       for (const timeframe of intervals) {
         const fractal = byTf.get(timeframe);
         if (!fractal) continue;
-        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge >= 1 && fractal.lowAge <= (timeframe === "5m" ? 3 : 1) && fractal.lowConfirmedAt) {
+        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge >= 1 && fractal.lowAge <= (timeframe === "5m" ? 3 : timeframe === "15m" ? 2 : 1) && fractal.lowConfirmedAt) {
           const target = fractal.high !== null && fractal.high > currentPrice ? fractal.high : null;
           found.push({
             symbol: ticker.symbol, type: "LOW", direction: "LONG", timeframe,
@@ -189,7 +186,7 @@ export async function POST() {
             rejectionWick: fractal.lowRejectionWick,
           });
         }
-        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge >= 1 && fractal.highAge <= (timeframe === "5m" ? 3 : 1) && fractal.highConfirmedAt) {
+        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge >= 1 && fractal.highAge <= (timeframe === "5m" ? 3 : timeframe === "15m" ? 2 : 1) && fractal.highConfirmedAt) {
           const target = fractal.low !== null && fractal.low < currentPrice ? fractal.low : null;
           found.push({
             symbol: ticker.symbol, type: "HIGH", direction: "SHORT", timeframe,
@@ -256,7 +253,7 @@ export async function POST() {
     }
 
     return NextResponse.json({
-      ok: true, scannedSymbols: universe.length, olderTimeframeSymbols: olderUniverse.length, newFractals: signals.length,
+      ok: true, scannedSymbols: batchUniverse.length, eligibleMarketCount: universe.length, batchIndex, batchCount, newFractals: signals.length,
       messagesSent: sent, duplicateFractals: duplicates, failedMessages: failed, errors,
     });
   } catch (error) {
