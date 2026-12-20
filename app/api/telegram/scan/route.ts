@@ -289,11 +289,15 @@ export async function POST() {
     const orderedSignals = [...freshSignals].sort((a, b) =>
       new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
     );
+    // Keep each serverless invocation comfortably below Vercel's 60-second limit.
+    // Unsent signals are not marked as sent and remain eligible on the next 5-minute scan.
+    const MAX_SIGNALS_PER_RUN = 8;
+    const batchSignals = orderedSignals.slice(0, MAX_SIGNALS_PER_RUN);
 
     let messagesSent = 0, signalsSent = 0, failed = 0, imageFallbacks = 0;
     const errors: string[] = [];
-    for (let index = 0; index < orderedSignals.length; index++) {
-      const signal = orderedSignals[index];
+    for (let index = 0; index < batchSignals.length; index++) {
+      const signal = batchSignals[index];
       const candleQuality = signal.type === "LOW" ? "зелёная/зелёная" : "красная/красная";
       const message =
         "AICFA · " + signal.type + " / " + signal.direction + " · " + signal.symbol +
@@ -343,13 +347,15 @@ export async function POST() {
         errors.push("Telegram signal " + signal.symbol + " " + signal.timeframe + ": " + (error instanceof Error ? error.message : "send failed"));
       }
       // Stay comfortably below Telegram's per-chat message rate limit.
-      if (index < orderedSignals.length - 1) await new Promise(resolve => setTimeout(resolve, 1200));
+      if (index < batchSignals.length - 1) await new Promise(resolve => setTimeout(resolve, 1200));
     }
 
     return NextResponse.json({
       ok: true, scanStartedAt: scanStartedAt.toISOString(), scanFinishedAt: new Date().toISOString(),
       scannedSymbols: universe.length, olderTimeframeSymbols: olderSymbols.size,
-      rawFractals, strongFractals: signals.length, messagesSent, signalsSent, imageFallbacks,
+      rawFractals, strongFractals: signals.length, freshSignals: orderedSignals.length,
+      batchLimit: MAX_SIGNALS_PER_RUN, deferredSignals: Math.max(0, orderedSignals.length - batchSignals.length),
+      messagesSent, signalsSent, imageFallbacks,
       duplicateFractals: duplicates, failedMessages: failed, errors, deliveryDiagnostics,
     });
   } catch (error) {
