@@ -40,6 +40,7 @@ export default function CoinSearchPage() {
   const [expandedSymbol, setExpandedSymbol] = useState<string | null>(null);
   const detectionsRef = useRef<SavedCandidate[]>([]);
   const scanBusy = useRef(false);
+  const hasResult = useRef(false);
 
   useEffect(() => {
     try {
@@ -69,12 +70,13 @@ export default function CoinSearchPage() {
   async function scan() {
     if (scanBusy.current) return;
     scanBusy.current = true;
-    if (!result) setLoading(true);
+    if (!hasResult.current) setLoading(true);
     setRefreshing(true); setError("");
     try {
       const response = await fetch("/api/coins", { cache: "no-store" });
       const data = await response.json() as ScanResult;
       if (!response.ok) throw new Error(data.error || "Не удалось выполнить поиск");
+      hasResult.current = true;
       setLastRun(data.checkedAt);
       const currentCandidates = data.candidates;
       const previous = new Map(detectionsRef.current.filter(x => Date.parse(data.checkedAt) - Date.parse(x.lastSeen) < DETECTION_TTL).map(x => [x.symbol, x]));
