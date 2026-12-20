@@ -428,19 +428,9 @@ export async function GET(request: Request) {
       };
     });
     candidates.sort((a, b) => b.score - a.score);
-    const buckets = {
-      early: candidates.filter(x => x.stage === "early").slice(0, 25),
-      prePump: candidates.filter(x => x.stage === "pre-pump").slice(0, 15),
-      impulse: candidates.filter(x => x.stage === "impulse").slice(0, 6),
-      pullback: candidates.filter(x => x.stage === "pullback").slice(0, 20),
-      extended: candidates.filter(x => x.stage === "extended").slice(0, 6),
-      bearish: candidates.filter(x => x.stage === "bearish").slice(0, 4),
-      absorption: candidates.filter(x => x.stage === "absorption").slice(0, 20),
-    };
-    const picked = new Set([...buckets.early, ...buckets.prePump, ...buckets.impulse, ...buckets.pullback, ...buckets.extended, ...buckets.bearish, ...buckets.absorption].map(x => x.symbol));
-    const selectedCandidates = [...buckets.early, ...buckets.prePump, ...buckets.absorption, ...buckets.pullback, ...buckets.impulse, ...buckets.extended, ...buckets.bearish,
-      ...candidates.filter(x => !picked.has(x.symbol)).slice(0, 15)]
-      .sort((a, b) => b.score - a.score).slice(0, 70);
+    // Return every anomaly found in this pass. A hard 70-card cap hid valid
+    // candidates (including potentially high-priority movers) without a market reason.
+    const selectedCandidates = [...candidates];
     return NextResponse.json({
       checkedAt, source: "Binance USDⓈ-M Futures + free DexScreener discovery feeds",
       universeSize: universe.length, eligibleMarketCount, rotationOffset, scannedCount: processedCount, requestedCount: universe.length,
