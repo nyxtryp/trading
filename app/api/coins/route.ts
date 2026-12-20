@@ -181,7 +181,7 @@ async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
   return empty;
 }
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   const checkedAt = new Date().toISOString();
   try {
     const [exchange, tickers, premiums, socialMap] = await Promise.all([
