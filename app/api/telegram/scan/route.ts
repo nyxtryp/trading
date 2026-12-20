@@ -177,7 +177,7 @@ export async function POST() {
           found.push({
             symbol: ticker.symbol, type: "HIGH", direction: "SHORT", timeframe,
             level: fractal.high, levelLabel: "Сопротивление", price: currentPrice,
-            target, potentialPct: target ? (currentPrice / target - 1) * 100 : null,
+            target, potentialPct: target ? ((currentPrice - target) / currentPrice) * 100 : null,
             confirmedAt: fractal.highConfirmedAt,
             pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
             rejectionWick: fractal.highRejectionWick,
