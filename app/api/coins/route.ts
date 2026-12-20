@@ -213,7 +213,7 @@ export async function GET(request?: Request) {
       const [m1, m5, m15, h1, h4, oi] = await Promise.all([
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=24`, 12000, 2),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=700`, 12000, 2),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=14`, 12000, 2, 900),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=14`, 12000, 2, 900),
         getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2, 300).catch(() => []),
@@ -276,6 +276,8 @@ export async function GET(request?: Request) {
       symbol: item.symbol, volume1m: item.v1, volume5m: item.v5, volume15m: item.v15,
       sustainedVolume: item.sustainedVolumeRatio, oiChange1h: item.oiChange1h,
       takerBuyRatio: item.takerBuyRatio, change1h: item.change1h,
+      currentVolume15m: number(closedCandles(item.m15).slice(-1)[0]?.[7]),
+      historyVolume15m: closedCandles(item.m15).slice(0, -1).map(candle => number(candle[7])),
     }));
     const baselineStats: Record<string, BaselineStats> = await calculateBaselineStats(baselineInput, checkedAt).catch(error => {
       console.error("Personal baseline lookup failed", error);
@@ -342,7 +344,25 @@ export async function GET(request?: Request) {
       const stage: Candidate["stage"] = bearish ? "bearish" : pullback ? "pullback" : extended ? "extended" : absorption ? "absorption" : impulse ? "impulse" : prePump ? "pre-pump" : "early";
       const stagePenalty = stage === "extended" ? 24 : stage === "bearish" ? 28 : stage === "pullback" ? 10 : stage === "absorption" ? 5 : stage === "impulse" ? 5 : 0;
       const personalBaselineScore = item.baselineStats?.score ?? 0;
-      const score = Math.max(0, Math.min(100, baseScore + personalBaselineScore - fundingPenalty - stagePenalty));
+      const rawScore = baseScore + personalBaselineScore - fundingPenalty - stagePenalty;
+      const volumeAcceleration = Math.max(item.v1 / 2.2, item.v5 / 1.65, item.v15 / 1.55, item.sustainedVolumeRatio / 1.45);
+      const hasRealActivity = volumeAcceleration >= 1 || personalBaselineScore >= 5 ||
+        (item.oiChange1h !== null && item.oiChange1h >= 1) ||
+        (item.largeTradeCount >= 2 && item.largeTradeVolumeRatio >= 0.12 && item.largeBuyShare >= 0.62) ||
+        item.social.score >= 4;
+      // Trend/structure alone must not make a quiet coin look like a strong pump candidate.
+      const score = Math.max(0, Math.min(hasRealActivity ? 100 : 44, rawScore));
+      const longConfirmed = !bearish && !pullback && !extended && item.breakout &&
+        item.change1h > 0 && item.change15m > 0 && item.change5m > 0 &&
+        item.takerBuyRatio >= 0.53 &&
+        ((item.oiChange1h ?? 0) >= 0.3 || (item.largeTradeCount >= 2 && item.largeBuyShare >= 0.62));
+      const entryCondition = longConfirmed
+        ? "Пробой подтверждён по текущим условиям; дождаться ретеста уровня и удержания"
+        : item.nearResistance
+          ? "Ждать пробоя сопротивления и ретеста сверху"
+          : item.nearSupport
+            ? "Ждать удержания поддержки и возврата покупателей"
+            : "Подтверждённой точки входа пока нет";
       const structure = absorption ? "Объём есть, цена не реагирует" : item.breakout ? "Выход выше локального максимума" : item.nearResistance ? "Поджатие к сопротивлению" : item.nearSupport ? "Реакция от поддержки" : item.sustainedVolumeRatio >= 1.2 ? "Устойчивое накопление активности" : item.compression1h <= 0.5 && item.compression4h <= 0.5 ? "Сжатие перед возможным движением" : "Ранняя аномалия";
       const stop = Math.min(item.price * 0.99, item.support > 0 && item.support < item.price ? item.support * 0.997 : item.price * 0.99);
       return {
@@ -353,7 +373,8 @@ export async function GET(request?: Request) {
         oiChange1h: item.oiChange1h === null ? null : round(item.oiChange1h), funding: item.funding,
         takerBuyRatio: round(item.takerBuyRatio, 4), support: item.support, resistance: item.resistance,
         change1m: round(item.change1m), change5m: round(item.change5m), change15m: round(item.change15m), change1h: round(item.change1h),
-        score, signals, entry: item.price, stop, target: item.price * 1.01, structure, stage,
+        score, signals, entry: 0, stop, target: item.price * 1.01, structure, stage,
+        longConfirmed, entryCondition,
         timeframeStatus: {
           "1h": item.change1h > 0 ? "Рост" : "Слабость/снижение",
           "15m": item.change15m > 0 ? "Рост" : "Слабость/снижение",
@@ -394,7 +415,7 @@ export async function GET(request?: Request) {
         "Социальный бесплатный слой использует свежие профили, бусты и community takeovers DexScreener. Это ранние публичные сигналы внимания, а не подсчёт упоминаний и уникальных авторов в X/Telegram/Reddit. Совпадение по тикеру может быть неоднозначным, если в DEX есть другой токен с таким же символом.",
         "Крупные сделки проверяются только у 20 наиболее интересных рынков и ещё 10 рынков из вращающейся выборки за проход. Это последние 100 aggTrades на монету, а не полная лента и не 7-дневная база; у остальных монет в этой проверке нет среза.",
         "Ротационная выборка: 40 самых ликвидных рынков в каждом проходе плюс до 280 остальных контрактов по кругу. Порог ликвидности — $100 000 оборота за 24ч.",
-        "Сравнение объёма использует медиану предыдущих свечей той же монеты. Дополнительно измеряются устойчивый разгон, диапазонная компрессия 1H/4H и доля крупных сделок в последней выборке aggTrades.",
+        "Объём 15m дополнительно сравнивается с медианой до 7 дней исторических свечей Binance по каждой монете. Для новых контрактов показатель появляется после 24 доступных замеров; это не зависит от Redis.",
         "OI берётся из истории Binance Futures 5m; если Binance не отдаёт историю, показатель остаётся недоступным.",
         "Текущий список и карточки обновляются раз в 3 минуты только пока страница открыта. Серверная фоновая выборка пополняет историю независимо от открытого браузера.",
         "Стоп и цель +1% — ценовые ориентиры, не расчёт размера позиции, комиссий или риска капитала. Сканер не является торговым сигналом."
