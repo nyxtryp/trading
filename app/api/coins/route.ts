@@ -199,16 +199,16 @@ export async function GET(request?: Request) {
     const core = [...valid].sort((a, b) => number(b.quoteVolume) - number(a.quoteVolume)).slice(0, 40);
     const coreSymbols = new Set(core.map(t => t.symbol));
     const rotating = valid.filter(t => !coreSymbols.has(t.symbol)).sort((a, b) => a.symbol.localeCompare(b.symbol));
-    const rotationSize = 280;
+    const rotationSize = 80;
     const rotationWindowMs = Number(new URL(request?.url ?? "https://internal/api/coins").searchParams.get("rotationWindowMs") ?? 180000);
-    const rotationSlot = Math.floor(Date.now() / Math.max(180000, Number.isFinite(rotationWindowMs) ? rotationWindowMs : 180000));
+    const rotationSlot = Math.floor(Date.now() / Math.max(60000, Number.isFinite(rotationWindowMs) ? rotationWindowMs : 60000));
     const rotationOffset = rotating.length ? (rotationSlot * rotationSize) % rotating.length : 0;
     const rotatingSlice = Array.from({ length: Math.min(rotationSize, rotating.length) }, (_, i) => rotating[(rotationOffset + i) % rotating.length]);
     const universe = [...core, ...rotatingSlice];
     const eligibleMarketCount = valid.length;
     const premiumMap = new Map(premiums.map(p => [p.symbol, number(p.lastFundingRate)]));
     let processedCount = 0;
-    const raw = await pool(universe, 8, async ticker => {
+    const raw = await pool(universe, 6, async ticker => {
       const symbol = ticker.symbol;
       const [m1, m5, m15, h1, h4, oi] = await Promise.all([
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2, 60),
