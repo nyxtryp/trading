@@ -23,17 +23,48 @@ const fundingPct = (n: number | null) => n === null ? "Нет данных" : `$
 const compact = (n: number) => n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${(n / 1e3).toFixed(0)}K`;
 const ageLabel = (from: string) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 60000)); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
 const stageLabel = (stage: Candidate["stage"]) => ({ early: "Ранняя аномалия", "pre-pump": "Подготовка", impulse: "Начало импульса", pullback: "Откат в восходящем тренде", extended: "Уже разогнана", bearish: "Продавцы активны", absorption: "Объём есть, цена не реагирует" })[stage];
-const stagePriority: Record<Candidate["stage"], number> = {
-  early: 18, "pre-pump": 15, pullback: 13, impulse: 9, absorption: 3, extended: -10, bearish: -22
-};
-const opportunityRank = (coin: SavedCandidate, now: number) => {
+const entryReadiness = (coin: SavedCandidate, now: number) => {
+  let score = Math.min(15, coin.score * 0.15);
+  const positiveTf = [coin.change1h, coin.change15m, coin.change5m, coin.change1m].filter(x => x > 0).length;
+  score += positiveTf * 4;
+  if (coin.stage === "bearish") score -= 50;
+  if (coin.stage === "extended") score -= 35;
+  if (coin.stage === "absorption") score -= 25;
+  if (coin.stage === "pullback") score -= 10;
+  if (coin.longConfirmed) score += 22;
+  if (coin.resistance > 0 && coin.price > coin.resistance * 1.001) score += 18;
+  else if (coin.resistance > 0 && coin.price >= coin.resistance * 0.975) score += 8;
+  if (coin.support > 0 && coin.price >= coin.support && coin.price <= coin.support * 1.02) score += 14;
+  if (coin.takerBuyRatio >= 0.62) score += 12;
+  else if (coin.takerBuyRatio >= 0.56) score += 9;
+  else if (coin.takerBuyRatio >= 0.53) score += 6;
+  else if (coin.takerBuyRatio < 0.45) score -= 10;
+  if (coin.oiChange1h != null) {
+    if (coin.oiChange1h >= 1) score += 10;
+    else if (coin.oiChange1h >= 0.3) score += 6;
+    else if (coin.oiChange1h < -0.5) score -= 6;
+  }
+  if (coin.volumeRatio5m >= 2) score += 8;
+  else if (coin.volumeRatio5m >= 1.5) score += 5;
+  if (coin.sustainedVolumeRatio >= 1.5) score += 7;
+  else if (coin.sustainedVolumeRatio >= 1.2) score += 4;
+  if (coin.extension15m >= 3.5) score -= 12;
+  else if (coin.extension15m >= 2.5) score -= 6;
+  if (coin.funding != null && coin.funding >= 0.0005) score -= 8;
+  else if (coin.funding != null && coin.funding >= 0.0003) score -= 4;
   const ageMinutes = Math.max(0, (now - Date.parse(coin.lastSeen)) / 60000);
-  const freshnessPenalty = Math.min(40, ageMinutes * 1.8);
-  const confirmationBonus = (coin.longConfirmed ? 5 : 0) +
-    (coin.takerBuyRatio >= 0.65 ? 3 : coin.takerBuyRatio < 0.45 ? -4 : 0) +
-    (coin.oiChange1h != null && coin.oiChange1h > 0 ? 2 : 0);
-  return coin.score + stagePriority[coin.stage] + confirmationBonus - freshnessPenalty;
+  score -= Math.min(30, ageMinutes * 1.5);
+  return Math.max(0, Math.min(100, Math.round(score)));
 };
+const entryStatus = (coin: Candidate, readiness: number) => {
+  if (coin.stage === "bearish" || coin.stage === "extended" || coin.stage === "absorption") return "Не входить";
+  if (coin.longConfirmed) return "Пробой подтверждён · ждать ретест";
+  if (coin.stage === "pullback") return "Откат · ждать удержания";
+  if (readiness >= 65) return "Близко к входу";
+  if (readiness >= 45) return "Ждать подтверждения";
+  return "Ранняя заготовка";
+};
+const opportunityRank = (coin: SavedCandidate, now: number) => entryReadiness(coin, now);
 const isCurrentCandidate = (x: unknown): x is SavedCandidate => {
   if (!x || typeof x !== "object") return false;
   const c = x as Partial<SavedCandidate>;
@@ -123,13 +154,13 @@ export default function CoinSearchPage() {
     </section>
     {loading && <section className="panel scan-loading"><div className="spinner large" /><b>Сканирую Binance Futures</b><span>Проверяю ротационную выборку активных рынков, устойчивое ускорение, OI и бесплатные DEX social feeds.</span></section>}
     {result && <>
-      <section className="scan-result-head"><div><div className="eyebrow">СЕЙЧАС НА РЫНКЕ</div><h2>Монеты для наблюдения</h2><p>Сверху — сигналы, подтверждённые последним поиском. Старые находки остаются ниже, пока не истекут.</p></div><div className="result-count"><b>{result.currentCandidateCount ?? result.candidates.length}</b><span>сейчас</span></div></section>
+      <section className="scan-result-head"><div><div className="eyebrow">СЕЙЧАС НА РЫНКЕ</div><h2>Монеты для наблюдения</h2><p>Сверху — монеты с наиболее готовыми условиями для LONG. Рейтинг учитывает структуру, покупателей, OI, объём, перегрев и свежесть сигнала.</p></div><div className="result-count"><b>{result.currentCandidateCount ?? result.candidates.length}</b><span>сейчас</span></div></section>
       {result.candidates.length === 0 ? <section className="panel empty-result"><b>Подходящих сигналов пока нет</b><p>Автопоиск продолжится примерно через минуту. Отсутствие сигнала не заменяем случайными монетами.</p></section> :
         <div className="coin-results">{result.candidates.map((coin, index) => {
           const saved = coin as SavedCandidate;
           const expanded = expandedSymbol === coin.symbol;
           return <article className="panel coin-card" key={coin.symbol}>
-            <div className="coin-card-top"><div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div><div className="coin-score-wrap"><div className="coin-score"><b>{coin.score}</b><small>/100</small></div><div className="coin-status" data-state={coin.stage === "early" || coin.stage === "pre-pump" ? "watch" : coin.stage === "impulse" || coin.stage === "pullback" ? "wait" : "avoid"}>{coin.stage === "early" || coin.stage === "pre-pump" ? "Присмотреться" : coin.stage === "impulse" ? "Ждать входа" : coin.stage === "pullback" ? "Ждать отскока" : "Не входить"}</div></div></div>
+            <div className="coin-card-top"><div className="coin-name"><span className="coin-rank">{index + 1}</span><div><h3>{coin.symbol.replace("USDT", "")}<small>/ USDT</small></h3><span className="coin-price">${money(coin.price)}</span></div></div><div className="coin-score-wrap"><div className="coin-score"><b>{entryReadiness(saved, Date.now())}</b><small>/100</small></div><div className="coin-status" data-state={entryStatus(coin, entryReadiness(saved, Date.now())).includes("Не входить") ? "avoid" : entryStatus(coin, entryReadiness(saved, Date.now())).includes("Ранняя") || entryStatus(coin, entryReadiness(saved, Date.now())).includes("Ждать подтверждения") ? "watch" : "wait"}>{entryStatus(coin, entryReadiness(saved, Date.now()))}</div></div></div>
             <div className="coin-quick-stats"><div><span>Объём за 5 мин</span><b>{coin.volumeRatio5m.toFixed(1)}×</b></div><div><span>Open Interest / 1ч</span><b>{pct(coin.oiChange1h)}</b></div><div><span>Доля покупок</span><b>{(coin.takerBuyRatio * 100).toFixed(0)}%</b></div></div><div className="coin-reason">{coin.signals.slice(0, 2).join(" · ") || stageLabel(coin.stage)}</div><div className="coin-levels-simple"><div><span>Вход</span><b>${coin.longConfirmed ? "Ждать ретест" : "Не подтверждён"}</b></div><div><span>Поддержка</span><b>${money(coin.support)}</b></div><div><span>Сопротивление</span><b>${money(coin.resistance)}</b></div></div>
             <div className="coin-age-line">Впервые: {ageLabel(saved.firstSeen)} назад · последний раз находили: {ageLabel(saved.lastSeen)} назад</div>
             <div className="coin-details"><button type="button" className="coin-details-toggle" aria-expanded={expanded} onClick={() => setExpandedSymbol(expanded ? null : coin.symbol)}><span>Подробнее: сигналы и таймфреймы</span><span className="coin-toggle-icon">{expanded ? "−" : "+"}</span></button>
@@ -142,7 +173,7 @@ export default function CoinSearchPage() {
                 </div>
               </div>}
             </div>
-            <div className="coin-card-bottom"><span>Оценка сигнала: {coin.score}/100</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
+            <div className="coin-card-bottom"><span>Сила аномалии: {coin.score}/100 · готовность ко входу: {entryReadiness(saved, Date.now())}/100</span><a href={`https://www.binance.com/en/futures/${coin.symbol}`} target="_blank" rel="noreferrer">Открыть на Binance ↗</a></div>
           </article>;
         })}</div>}
     </>}
