@@ -183,8 +183,9 @@ export async function POST() {
       for (const timeframe of intervals) {
         const fractal = byTf.get(timeframe);
         if (!fractal) continue;
-        const maxAge = timeframe === "5m" ? 3 : timeframe === "15m" ? 2 : 1;
-        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge >= 1 && fractal.lowAge <= maxAge && fractal.lowConfirmedAt) {
+        // Alert only when the right-hand confirmation candle is the latest CLOSED candle.
+        // age === 1 means the fractal has just become confirmed; older fractals are never replayed.
+        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt) {
           rawFractals++;
           const target = fractal.high !== null && fractal.high > currentPrice ? fractal.high : null;
           const potentialPct = target ? (target / currentPrice - 1) * 100 : null;
@@ -198,7 +199,7 @@ export async function POST() {
             });
           }
         }
-        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge >= 1 && fractal.highAge <= maxAge && fractal.highConfirmedAt) {
+        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge === 1 && fractal.highConfirmedAt) {
           rawFractals++;
           const target = fractal.low !== null && fractal.low < currentPrice ? fractal.low : null;
           const potentialPct = target ? ((currentPrice - target) / currentPrice) * 100 : null;
