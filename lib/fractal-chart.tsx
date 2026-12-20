@@ -48,9 +48,9 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
     const color = isPivot ? "#f5c451" : up ? "#25c99a" : "#f05e73";
     return (
       <div key={i} style={{ display: "flex", position: "absolute", left: x - candleWidth / 2, top: y(high) - plotTop, width: candleWidth, height: Math.max(2, y(low) - y(high)), background: "transparent", opacity: isPivot || isRight ? 1 : 0.86, borderRadius: 2 }}>
-        <div style={{ position: "absolute", left: candleWidth / 2 - 1, top: 0, width: 2, height: "100%", background: color }} />
-        <div style={{ position: "absolute", left: 0, top: Math.max(0, bodyTop - y(high)), width: candleWidth, height: Math.max(4, bodyBottom - bodyTop), background: color, border: isPivot ? "2px solid #fff1bd" : "none", borderRadius: 2 }} />
-        {isPivot && <div style={{ position: "absolute", left: -12, top: isLong ? y(low) - y(high) + 8 : -28, color: "#f5c451", fontSize: 20, fontWeight: 900 }}>{isLong ? "▲" : "▼"}</div>}
+        <div style={{ display: "flex", position: "absolute", left: candleWidth / 2 - 1, top: 0, width: 2, height: "100%", background: color }} />
+        <div style={{ display: "flex", position: "absolute", left: 0, top: Math.max(0, bodyTop - y(high)), width: candleWidth, height: Math.max(4, bodyBottom - bodyTop), background: color, border: isPivot ? "2px solid #fff1bd" : "none", borderRadius: 2 }} />
+        {isPivot && <div style={{ display: "flex", position: "absolute", left: -12, top: isLong ? y(low) - y(high) + 8 : -28, color: "#f5c451", fontSize: 20, fontWeight: 900 }}>{isLong ? "▲" : "▼"}</div>}
       </div>
     );
   });
@@ -86,7 +86,7 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
       </div>
       <div style={{ position: "relative", display: "flex", marginTop: 16, height: 420, background: "#0b1726", border: "1px solid #23364b", borderRadius: 12, overflow: "hidden" }}>
         <div style={{ display: "flex", position: "absolute", left: 0, top: 0, width: 1110, height: plotHeight }}>
-          {[0, 1, 2, 3, 4].map(i => <div key={i} style={{ position: "absolute", left: plotLeft, top: i * (plotHeight / 4), width: plotWidth, borderTop: "1px solid #1b2b3d" }} />)}
+          {[0, 1, 2, 3, 4].map(i => <div key={i} style={{ display: "flex", position: "absolute", left: plotLeft, top: i * (plotHeight / 4), width: plotWidth, borderTop: "1px solid #1b2b3d" }} />)}
           {line(input.level, "#f5c451", input.type === "LOW" ? "ПОДДЕРЖКА" : "СОПРОТИВЛЕНИЕ", y(input.level) - plotTop)}
           {line(input.target, accent, "ЦЕЛЬ", y(input.target) - plotTop, true)}
           {line(input.price, "#8ca5c3", "ЦЕНА", y(input.price) - plotTop, true)}
