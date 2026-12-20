@@ -23,5 +23,4 @@ jobs:
             --request POST \
             --max-time 65 \
             --retry 1 \
-             \
             "$AICFA_SCAN_URL"
