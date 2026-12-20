@@ -205,11 +205,13 @@ export async function getBaselineSummary() {
 const LATEST_KEY = "coins:scanner:latest:v1";
 const EVENTS_KEY = "coins:scanner:events:v1";
 const EVALUATION_KEY = "coins:scanner:evaluation:v1";
+const PENDING_KEY = "coins:scanner:pending:v1";
 const EVENT_TTL_SECONDS = 35 * 24 * 60 * 60;
 const SAVE_EVENTS_SCRIPT = `
 local latestKey = KEYS[1]
 local eventsKey = KEYS[2]
 local evaluationKey = KEYS[3]
+local pendingKey = KEYS[4]
 local now = tonumber(ARGV[1])
 local ttl = tonumber(ARGV[2])
 local count = tonumber(ARGV[3])
@@ -238,6 +240,7 @@ for i = 1, count do
   if shouldLog then
     local eventId = symbol .. ":" .. tostring(now)
     table.insert(pendingEvents, eventId)
+    redis.call("SADD", pendingKey, symbol)
     redis.call("HSET", evaluationKey, eventId, cjson.encode({
       symbol = symbol, detectedAt = now, detectedPrice = newPrice,
       score = tonumber(incoming.score or 0), stage = incoming.stage
@@ -298,11 +301,13 @@ for i = 1, priceCount do
     end
     latest.pendingEvents = remaining
     redis.call("HSET", latestKey, symbol, cjson.encode(latest))
+    if #remaining == 0 then redis.call("SREM", pendingKey, symbol) end
   end
 end
 redis.call("EXPIRE", latestKey, ttl)
 redis.call("EXPIRE", eventsKey, ttl)
 redis.call("EXPIRE", evaluationKey, ttl)
+redis.call("EXPIRE", pendingKey, ttl)
 return written
 `;
 
@@ -314,11 +319,18 @@ export async function saveScannerEvents(events: ScannerEventInput[], checkedAt: 
   const snapshots = prices.filter(item => /^[A-Z0-9]{2,30}USDT$/.test(item.symbol) && Number.isFinite(item.price) && item.price > 0);
   const args: (string | number)[] = [now, EVENT_TTL_SECONDS, valid.length];
   for (const event of valid) args.push(event.symbol, JSON.stringify(event));
-  args.push(snapshots.length);
-  for (const item of snapshots) args.push(item.symbol, item.price);
-  if (!valid.length && !snapshots.length) return { observed: 0, eventsWritten: 0, pricesUpdated: 0 };
-  const written = await redis.eval(SAVE_EVENTS_SCRIPT, [LATEST_KEY, EVENTS_KEY, EVALUATION_KEY], args);
-  return { observed: valid.length, eventsWritten: Number(written ?? 0), pricesUpdated: snapshots.length };
+  // Only symbols with unfinished outcome measurements need a fresh price.
+  // Avoid touching every scanned market on every collection cycle.
+  const pendingSymbols = await redis.smembers<string[]>(PENDING_KEY);
+  const priceBySymbol = new Map(snapshots.map(item => [item.symbol, item.price]));
+  const pendingPrices = (pendingSymbols ?? [])
+    .filter(symbol => priceBySymbol.has(symbol))
+    .map(symbol => ({ symbol, price: priceBySymbol.get(symbol)! }));
+  args.push(pendingPrices.length);
+  for (const item of pendingPrices) args.push(item.symbol, item.price);
+  if (!valid.length && !pendingPrices.length) return { observed: 0, eventsWritten: 0, pricesUpdated: 0 };
+  const written = await redis.eval(SAVE_EVENTS_SCRIPT, [LATEST_KEY, EVENTS_KEY, EVALUATION_KEY, PENDING_KEY], args);
+  return { observed: valid.length, eventsWritten: Number(written ?? 0), pricesUpdated: pendingPrices.length };
 }
 
 export type ScannerEvaluationSummary = Record<"m15" | "m30" | "h1" | "h3", { samples: number; positive: number; winRate: number | null; averageReturn: number | null }>;
