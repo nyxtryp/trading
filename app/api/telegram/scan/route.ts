@@ -244,14 +244,14 @@ export async function POST() {
       const candleQuality = signal.type === "LOW" ? "зелёная/зелёная" : "красная/красная";
       const message =
         "AICFA · " + signal.type + " / " + signal.direction + " · " + signal.symbol +
-        "\\nТаймфрейм: " + signal.timeframe +
-        "\\nУровень: " + signal.levelLabel + " " + price(signal.level) +
-        "\\nЦена при сигнале: " + price(signal.price) +
-        "\\nПотенциал: " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
-        "\\nПодтверждён: " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
+        "\nТаймфрейм: " + signal.timeframe +
+        "\nУровень: " + signal.levelLabel + " " + price(signal.level) +
+        "\nЦена при сигнале: " + price(signal.price) +
+        "\nПотенциал: " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
+        "\nПодтверждён: " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
         " МСК" +
-        "\\nСвечи: " + candleQuality + " · фитиль ≥35%" +
-        "\\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + signal.symbol + ".P";
+        "\nСвечи: " + candleQuality + " · фитиль ≥35%" +
+        "\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + signal.symbol + ".P";
       try {
         const recipientFailures = await sendTelegram(message);
         if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
