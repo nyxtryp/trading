@@ -49,7 +49,7 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
     const isRight = i === pivotIndex + 1;
     const color = isPivot ? "#f5c451" : up ? "#25c99a" : "#f05e73";
     return (
-      <div key={i} style={{ position: "absolute", left: x - candleWidth / 2, top: y(high) - plotTop, width: candleWidth, height: Math.max(2, y(low) - y(high)), background: "transparent", opacity: isPivot || isRight ? 1 : 0.86, borderRadius: 2 }}>
+      <div key={i} style={{ display: "flex", position: "absolute", left: x - candleWidth / 2, top: y(high) - plotTop, width: candleWidth, height: Math.max(2, y(low) - y(high)), background: "transparent", opacity: isPivot || isRight ? 1 : 0.86, borderRadius: 2 }}>
         <div style={{ position: "absolute", left: candleWidth / 2 - 1, top: 0, width: 2, height: "100%", background: color }} />
         <div style={{ position: "absolute", left: 0, top: Math.max(0, bodyTop - y(high)), width: candleWidth, height: Math.max(4, bodyBottom - bodyTop), background: color, border: isPivot ? "2px solid #fff1bd" : "none", borderRadius: 2 }} />
         {isPivot && <div style={{ position: "absolute", left: -12, top: isLong ? y(low) - y(high) + 8 : -28, color: "#f5c451", fontSize: 20, fontWeight: 900 }}>{isLong ? "▲" : "▼"}</div>}
