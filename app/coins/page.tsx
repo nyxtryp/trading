@@ -23,6 +23,17 @@ const fundingPct = (n: number | null) => n === null ? "Нет данных" : `$
 const compact = (n: number) => n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : `$${(n / 1e3).toFixed(0)}K`;
 const ageLabel = (from: string) => { const m = Math.max(0, Math.floor((Date.now() - Date.parse(from)) / 60000)); return m < 60 ? `${m} мин` : `${Math.floor(m / 60)} ч ${m % 60} мин`; };
 const stageLabel = (stage: Candidate["stage"]) => ({ early: "Ранняя аномалия", "pre-pump": "Подготовка", impulse: "Начало импульса", pullback: "Откат в восходящем тренде", extended: "Уже разогнана", bearish: "Продавцы активны", absorption: "Объём есть, цена не реагирует" })[stage];
+const stagePriority: Record<Candidate["stage"], number> = {
+  early: 18, "pre-pump": 15, pullback: 13, impulse: 9, absorption: 3, extended: -10, bearish: -22
+};
+const opportunityRank = (coin: SavedCandidate, now: number) => {
+  const ageMinutes = Math.max(0, (now - Date.parse(coin.lastSeen)) / 60000);
+  const freshnessPenalty = Math.min(40, ageMinutes * 1.8);
+  const confirmationBonus = (coin.longConfirmed ? 5 : 0) +
+    (coin.takerBuyRatio >= 0.65 ? 3 : coin.takerBuyRatio < 0.45 ? -4 : 0) +
+    (coin.oiChange1h != null && coin.oiChange1h > 0 ? 2 : 0);
+  return coin.score + stagePriority[coin.stage] + confirmationBonus - freshnessPenalty;
+};
 const isCurrentCandidate = (x: unknown): x is SavedCandidate => {
   if (!x || typeof x !== "object") return false;
   const c = x as Partial<SavedCandidate>;
@@ -59,7 +70,7 @@ export default function CoinSearchPage() {
   }, [detections]);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const next = detectionsRef.current.filter(x => Date.now() - Date.parse(x.lastSeen) < DETECTION_TTL);
+      const now = Date.now();\n      const next = detectionsRef.current.filter(x => now - Date.parse(x.lastSeen) < DETECTION_TTL).sort((a, b) => opportunityRank(b, now) - opportunityRank(a, now) || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
       detectionsRef.current = next;
       setDetections(next);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(next));
@@ -85,7 +96,7 @@ export default function CoinSearchPage() {
         previous.set(candidate.symbol, { ...candidate, firstSeen: old?.firstSeen ?? data.checkedAt, lastSeen: data.checkedAt });
       }
       const currentSymbols = new Set(currentCandidates.map(candidate => candidate.symbol));
-      const merged = [...previous.values()].sort((a, b) => Number(currentSymbols.has(b.symbol)) - Number(currentSymbols.has(a.symbol)) || b.score - a.score || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
+      const sortNow = Date.parse(data.checkedAt);\n      const merged = [...previous.values()].sort((a, b) => opportunityRank(b, sortNow) - opportunityRank(a, sortNow) || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
       detectionsRef.current = merged;
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
