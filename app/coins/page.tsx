@@ -96,7 +96,8 @@ export default function CoinSearchPage() {
         const old = previous.get(candidate.symbol);
         previous.set(candidate.symbol, { ...candidate, firstSeen: old?.firstSeen ?? data.checkedAt, lastSeen: data.checkedAt });
       }
-      const sortNow = Date.parse(data.checkedAt);\n      const merged = [...previous.values()].sort((a, b) => opportunityRank(b, sortNow) - opportunityRank(a, sortNow) || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
+      const sortNow = Date.parse(data.checkedAt);
+      const merged = [...previous.values()].sort((a, b) => opportunityRank(b, sortNow) - opportunityRank(a, sortNow) || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
       detectionsRef.current = merged;
       setDetections(merged);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(merged));
