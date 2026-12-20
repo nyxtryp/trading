@@ -14,15 +14,12 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 2
     steps:
-      - name: Scan Binance fractals in bounded batches
+      - name: Scan Binance fractals and send Telegram alerts
         env:
           AICFA_SCAN_URL: https://www.aicfa.ru/api/telegram/scan
         run: |
           set -euo pipefail
-          for batch in 0 1 2; do
-            echo "Scanning market batch $batch"
-            curl --fail-with-body --silent --show-error \
-              --request POST \
-              --max-time 65 \
-              "$AICFA_SCAN_URL?batch=$batch"
-          done
+          curl --fail-with-body --silent --show-error \
+            --request POST \
+            --max-time 65 \
+            "$AICFA_SCAN_URL"
