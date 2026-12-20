@@ -58,7 +58,7 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
   });
 
   const line = (value: number, color: string, label: string, top: number, dashed = false) => (
-    <div key={label} style={{ position: "absolute", left: 0, top, width: plotWidth, height: 1, borderTop: dashed ? `2px dashed ${color}` : `2px solid ${color}` }}>
+    <div key={label} style={{ position: "absolute", left: plotLeft, top, width: plotWidth, height: 1, borderTop: dashed ? `2px dashed ${color}` : `2px solid ${color}` }}>
       <div style={{ position: "absolute", right: 0, top: -19, padding: "4px 8px", borderRadius: 5, background: color, color: "#071018", fontSize: 13, fontWeight: 800 }}>{label} {fmt(value)}</div>
     </div>
   );
@@ -87,8 +87,8 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
         </div>
       </div>
       <div style={{ position: "relative", display: "flex", marginTop: 16, height: 420, background: "#0b1726", border: "1px solid #23364b", borderRadius: 12, overflow: "hidden" }}>
-        <div style={{ position: "absolute", left: 0, top: 0, width: plotWidth, height: plotHeight }}>
-          {[0, 1, 2, 3, 4].map(i => <div key={i} style={{ position: "absolute", left: 0, top: i * (plotHeight / 4), width: plotWidth, borderTop: "1px solid #1b2b3d" }} />)}
+        <div style={{ position: "absolute", left: 0, top: 0, width: 1110, height: plotHeight }}>
+          {[0, 1, 2, 3, 4].map(i => <div key={i} style={{ position: "absolute", left: plotLeft, top: i * (plotHeight / 4), width: plotWidth, borderTop: "1px solid #1b2b3d" }} />)}
           {line(input.level, "#f5c451", input.type === "LOW" ? "ПОДДЕРЖКА" : "СОПРОТИВЛЕНИЕ", y(input.level) - plotTop)}
           {line(input.target, accent, "ЦЕЛЬ", y(input.target) - plotTop, true)}
           {line(input.price, "#8ca5c3", "ЦЕНА", y(input.price) - plotTop, true)}
