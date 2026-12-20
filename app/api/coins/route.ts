@@ -258,7 +258,7 @@ export async function GET(request?: Request) {
     const broadTradeSample = Array.from({ length: 10 }, (_, i) => universe[(sampleStart + i) % universe.length]?.symbol).filter((x): x is string => Boolean(x));
     const tradeSymbols = [...new Set([...topTradeCandidates.map(x => x.symbol), ...broadTradeSample])].slice(0, 30);
     const tradeRows = await pool(tradeSymbols, 6, async symbol => {
-      const trades = await getJson<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`, 12000, 2, 30).catch(() => []);
+      const trades = await getJsonWithRetry<AggTrade[]>(API, `/fapi/v1/aggTrades?symbol=${symbol}&limit=100`, 12000, 2, 30).catch(() => []);
       return { symbol, sampled: trades.length > 0, ...largeTradeMetrics(trades) };
     });
     const tradeMap = new Map(tradeRows.filter((x): x is NonNullable<typeof x> => Boolean(x)).map(x => [x.symbol, x]));
