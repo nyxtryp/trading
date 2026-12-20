@@ -87,7 +87,7 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
         </div>
       </div>
       <div style={{ position: "relative", display: "flex", marginTop: 16, height: 420, background: "#0b1726", border: "1px solid #23364b", borderRadius: 12, overflow: "hidden" }}>
-        <div style={{ position: "absolute", left: 0, top: 0, width: 1110, height: plotHeight }}>
+        <div style={{ display: "flex", position: "absolute", left: 0, top: 0, width: 1110, height: plotHeight }}>
           {[0, 1, 2, 3, 4].map(i => <div key={i} style={{ position: "absolute", left: plotLeft, top: i * (plotHeight / 4), width: plotWidth, borderTop: "1px solid #1b2b3d" }} />)}
           {line(input.level, "#f5c451", input.type === "LOW" ? "ПОДДЕРЖКА" : "СОПРОТИВЛЕНИЕ", y(input.level) - plotTop)}
           {line(input.target, accent, "ЦЕЛЬ", y(input.target) - plotTop, true)}
