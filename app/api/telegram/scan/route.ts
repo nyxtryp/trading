@@ -161,7 +161,7 @@ export async function POST() {
       for (const timeframe of intervals) {
         const fractal = byTf.get(timeframe);
         if (!fractal) continue;
-        if (fractal.low !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt) {
+        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge >= 1 && fractal.lowAge <= (timeframe === "5m" ? 3 : 1) && fractal.lowConfirmedAt) {
           const target = fractal.high !== null && fractal.high > currentPrice ? fractal.high : null;
           found.push({
             symbol: ticker.symbol, type: "LOW", direction: "LONG", timeframe,
@@ -172,7 +172,7 @@ export async function POST() {
             rejectionWick: fractal.lowRejectionWick,
           });
         }
-        if (fractal.high !== null && fractal.highAge === 1 && fractal.highConfirmedAt) {
+        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge >= 1 && fractal.highAge <= (timeframe === "5m" ? 3 : 1) && fractal.highConfirmedAt) {
           const target = fractal.low !== null && fractal.low < currentPrice ? fractal.low : null;
           found.push({
             symbol: ticker.symbol, type: "HIGH", direction: "SHORT", timeframe,
