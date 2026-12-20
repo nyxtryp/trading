@@ -18,7 +18,7 @@ type Candidate = {
   entry: number; stop: number; target: number; structure: string;
   stage: "early" | "pre-pump" | "impulse" | "pullback" | "extended" | "bearish" | "absorption";
   timeframeStatus: { "1h": string; "15m": string; "5m": string; "1m": string };
-  extension15m: number; social: SocialSignal; fractals: FractalMap; fractalSetup: boolean; fractalScore: number;
+  extension15m: number; social: SocialSignal; fractals: FractalMap; fractalSetup: boolean; fractalScore: number; fractalReversal: boolean; freshFractalTimeframes: string[];
   personalBaselineScore?: number; baselineSamples?: number; relativeVolume1m?: number | null; relativeVolume5m?: number | null; relativeVolume15m?: number | null; baselineSignals?: string[];
 };
 type Ticker = { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string };
@@ -242,6 +242,7 @@ export async function GET(request: Request) {
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=700`, 12000, 2, 900),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=100`, 12000, 2, 3600),
         getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=100`, 12000, 2, 14400),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1d&limit=100`, 12000, 2, 3600),
         getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2, 300).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
@@ -260,7 +261,8 @@ export async function GET(request: Request) {
       const fractalResistance = [fractals["1m"].high, fractals["5m"].high, fractals["15m"].high, fractals["1h"].high, fractals["4h"].high, fractals["1d"].high].filter((x): x is number => x !== null && x > price);
       const nearFractalSupport = fractalSupport.some(level => price <= level * 1.018);
       const nearFractalResistance = fractalResistance.some(level => price >= level * 0.982);
-      const risingFractalStructure = [fractals["1m"], fractals["5m"], fractals["15m"], fractals["1h"], fractals["4h"], fractals["1d"]].filter(x => x.higherLows).length >= 2;\n      const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 2 && f.lowAge <= 5 && price >= f.low! * 1.003 && price <= f.low! * 1.08);\n      const freshFractalTimeframes = freshFractalLows.map(([tf]) => tf);\n      const fractalReversal = freshFractalLows.length > 0 && (change5m > 0 || change15m > 0 || takerBuyRatio >= 0.50);
+      const risingFractalStructure = [fractals["1m"], fractals["5m"], fractals["15m"], fractals["1h"], fractals["4h"], fractals["1d"]].filter(x => x.higherLows).length >= 2;
+      const freshFractalLows = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.low !== null && f.lowAge !== null && f.lowAge >= 2 && f.lowAge <= 5 && price >= f.low! * 1.003 && price <= f.low! * 1.08);\n      const freshFractalTimeframes = freshFractalLows.map(([tf]) => tf);\n      const fractalReversal = freshFractalLows.length > 0 && (change5m > 0 || change15m > 0 || takerBuyRatio >= 0.50);
       const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
       const fractalSetup = fractalReversal || (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
       const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(8, 4 + freshFractalLows.length) : 0));
