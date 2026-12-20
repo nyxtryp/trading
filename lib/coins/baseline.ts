@@ -20,6 +20,8 @@ export type BaselineSample = {
   oiChange1h: number | null;
   takerBuyRatio: number;
   change1h: number;
+  currentVolume15m: number;
+  historyVolume15m: number[];
 };
 export type ScannerEventInput = {
   symbol: string; price: number; score: number; stage: string; signals: string[];
@@ -101,61 +103,27 @@ export async function saveBaselineSamples(samples: BaselineSample[], checkedAt: 
 }
 
 export async function calculateBaselineStats(samples: BaselineSample[], checkedAt: string): Promise<Record<string, BaselineStats>> {
-  const now = Date.parse(checkedAt);
-  if (!Number.isFinite(now)) throw new Error("Invalid checkedAt");
-  const bucket = Math.floor(now / INTERVAL_MS) * INTERVAL_MS;
-  const cutoff = now - WINDOW_MS;
-  const valid = validSamples(samples);
+  if (!Number.isFinite(Date.parse(checkedAt))) throw new Error("Invalid checkedAt");
   const combined: Record<string, BaselineStats> = {};
-  const batchSize = 40;
-
-  for (let offset = 0; offset < valid.length; offset += batchSize) {
-    const batch = valid.slice(offset, offset + batchSize);
-    const stored = await redis.hmget<Record<string, string | null>>(KEY, ...batch.map(x => x.symbol));
-    for (const sample of batch) {
-      const rows = parseRows(stored?.[sample.symbol]);
-      const history = rows.filter(row => Number(row[0]) >= cutoff && Number(row[0]) < bucket);
-      const columns = Array.from({ length: 6 }, () => [] as number[]);
-      for (const row of history) {
-        for (let col = 0; col < 4; col++) columns[col].push(Number(row[col + 1]) || 0);
-        if (Number(row[5]) >= 0) columns[4].push(Number(row[5]));
-        columns[5].push(Number(row[6]) || 0);
-      }
-      const m1 = median(columns[0]), m5 = median(columns[1]), m15 = median(columns[2]);
-      const sustained = median(columns[3]), oi = median(columns[4]), buy = median(columns[5]);
-      const current = [sample.volume1m, sample.volume5m, sample.volume15m, sample.sustainedVolume,
-        sample.oiChange1h ?? -999, sample.takerBuyRatio, sample.change1h];
-      const n = history.length;
-      const signals: string[] = [];
-      let score = 0;
-      if (n >= 24) {
-        if (m1 > 0 && current[0] / m1 >= 2.2 && current[0] >= 1.5) {
-          score += 4; signals.push(`Объём 1m в ${(current[0] / m1).toFixed(1)}× выше собственной нормы за ${n} замеров`);
-        }
-        if (m5 > 0 && current[1] / m5 >= 2 && current[1] >= 1.4) {
-          score += 5; signals.push(`Объём 5m в ${(current[1] / m5).toFixed(1)}× выше собственной нормы`);
-        }
-        if (m15 > 0 && current[2] / m15 >= 1.8 && current[2] >= 1.3) {
-          score += 4; signals.push(`Объём 15m в ${(current[2] / m15).toFixed(1)}× выше собственной нормы`);
-        }
-        if (sustained > 0 && current[3] >= sustained * 1.8 && current[3] >= 1.2) {
-          score += 4; signals.push("Устойчивый разгон объёма необычен для этой монеты");
-        }
-        if (current[4] >= Math.max(0.8, oi + 0.5) && current[6] > 0) {
-          score += 3; signals.push("Приток OI сильнее собственной 7-дневной нормы при росте цены");
-        }
-        if (current[5] >= Math.max(0.56, buy + 0.04)) {
-          score += 3; signals.push("Покупательская активность выше собственной нормы");
-        }
-      }
-      combined[sample.symbol] = {
-        count: n, score: Math.min(20, score),
-        relativeVolume1m: m1 > 0 ? current[0] / m1 : null,
-        relativeVolume5m: m5 > 0 ? current[1] / m5 : null,
-        relativeVolume15m: m15 > 0 ? current[2] / m15 : null,
-        signals,
-      };
+  for (const sample of validSamples(samples)) {
+    const history = (sample.historyVolume15m ?? []).filter(value => Number.isFinite(value) && value > 0).slice(-672);
+    const baseline = median(history);
+    const relative = baseline > 0 && sample.currentVolume15m > 0 ? sample.currentVolume15m / baseline : null;
+    const count = history.length;
+    const signals: string[] = [];
+    let score = 0;
+    if (count >= 24 && relative !== null) {
+      if (relative >= 5) { score += 12; signals.push(`Объём 15m в ${relative.toFixed(1)}× выше собственной 7-дневной нормы`); }
+      else if (relative >= 3) { score += 9; signals.push(`Объём 15m в ${relative.toFixed(1)}× выше собственной 7-дневной нормы`); }
+      else if (relative >= 1.8) { score += 5; signals.push(`Объём 15m в ${relative.toFixed(1)}× выше собственной 7-дневной нормы`); }
+      if ((sample.oiChange1h ?? -999) >= 0.8 && sample.change1h > 0) { score += 4; signals.push("Приток OI выше порога при росте цены"); }
+      if (sample.takerBuyRatio >= 0.56) { score += 4; signals.push("Покупательская активность повышена"); }
     }
+    combined[sample.symbol] = {
+      count, score: Math.min(20, score),
+      relativeVolume1m: null, relativeVolume5m: null, relativeVolume15m: relative,
+      signals,
+    };
   }
   return combined;
 }
