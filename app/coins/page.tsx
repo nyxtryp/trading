@@ -70,7 +70,8 @@ export default function CoinSearchPage() {
   }, [detections]);
   useEffect(() => {
     const timer = window.setInterval(() => {
-      const now = Date.now();\n      const next = detectionsRef.current.filter(x => now - Date.parse(x.lastSeen) < DETECTION_TTL).sort((a, b) => opportunityRank(b, now) - opportunityRank(a, now) || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
+      const now = Date.now();
+      const next = detectionsRef.current.filter(x => now - Date.parse(x.lastSeen) < DETECTION_TTL).sort((a, b) => opportunityRank(b, now) - opportunityRank(a, now) || Date.parse(b.lastSeen) - Date.parse(a.lastSeen));
       detectionsRef.current = next;
       setDetections(next);
       localStorage.setItem(DETECTIONS_KEY, JSON.stringify(next));
