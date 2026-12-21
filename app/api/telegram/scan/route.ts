@@ -195,7 +195,7 @@ async function sendTelegramWithFallback(message: string, image: Uint8Array): Pro
   }
 }
 
-export async function POST() {
+export async function POST(request: Request) {
   const scanStartedAt = new Date();
   const deliveryDiagnostics: { symbol: string; timeframe: Interval; type: "LOW" | "HIGH"; confirmedAt: string; sendStartedAt: string; sentAt: string; delayMs: number }[] = [];
   try {
@@ -206,15 +206,30 @@ export async function POST() {
       return NextResponse.json({ error: "Telegram credentials are not configured" }, { status: 500 });
     }
 
-    const lockPath = "aicfa-telegram/control/last-run.json";
-    const previous = await readJson<{ startedAt: number }>(lockPath);
-    const now = Date.now();
-    if (previous && now - previous.startedAt < 4 * 60 * 1000) {
-      return NextResponse.json({ ok: true, skipped: "rate-limited", retryAfterMs: 4 * 60 * 1000 - (now - previous.startedAt) });
+    // WebSocket-triggered checks are single-symbol/single-timeframe and must
+    // run immediately. Keep the four-minute guard only for manual full scans.
+    let requestedSymbol: string | null = null;
+    let requestedTimeframe: Interval | null = null;
+    try {
+      const body = await request.json() as { symbol?: unknown; timeframe?: unknown };
+      if (typeof body.symbol === "string" && /^[A-Z0-9]{3,30}$/.test(body.symbol) &&
+          typeof body.timeframe === "string" && intervals.includes(body.timeframe as Interval)) {
+        requestedSymbol = body.symbol;
+        requestedTimeframe = body.timeframe as Interval;
+      }
+    } catch { /* Empty body means a full manual scan. */ }
+
+    if (!requestedSymbol || !requestedTimeframe) {
+      const lockPath = "aicfa-telegram/control/last-run.json";
+      const previous = await readJson<{ startedAt: number }>(lockPath);
+      const now = Date.now();
+      if (previous && now - previous.startedAt < 4 * 60 * 1000) {
+        return NextResponse.json({ ok: true, skipped: "rate-limited", retryAfterMs: 4 * 60 * 1000 - (now - previous.startedAt) });
+      }
+      await put(lockPath, JSON.stringify({ startedAt: now }), {
+        access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json",
+      });
     }
-    await put(lockPath, JSON.stringify({ startedAt: now }), {
-      access: "private", addRandomSuffix: false, allowOverwrite: true, contentType: "application/json",
-    });
 
     const [exchange, tickers] = await Promise.all([
       getJson<{ symbols: ExchangeSymbol[] }>("/fapi/v1/exchangeInfo", 3600),
@@ -223,10 +238,13 @@ export async function POST() {
     const allowed = new Set(exchange.symbols
       .filter(s => s.quoteAsset === "USDT" && s.contractType === "PERPETUAL" && s.status === "TRADING")
       .map(s => s.symbol));
-    const universe = tickers
+    const liquidUniverse = tickers
       .filter(t => allowed.has(t.symbol) && !excluded.has(t.symbol) && num(t.quoteVolume) >= 100000)
       .sort((a, b) => num(b.quoteVolume) - num(a.quoteVolume))
       .slice(0, 100);
+    const universe = requestedSymbol
+      ? liquidUniverse.filter(t => t.symbol === requestedSymbol)
+      : liquidUniverse;
     // Keep the Telegram universe bounded and scan every selected liquid contract on every alert timeframe.
     const olderSymbols = new Set(universe.map(t => t.symbol));
 
@@ -291,7 +309,7 @@ export async function POST() {
       deliveryTasks.push(task);
     };
     const signals = (await pool(universe, 16, async ticker => {
-      const requestedIntervals: Interval[] = intervals;
+      const requestedIntervals: Interval[] = requestedTimeframe ? [requestedTimeframe] : intervals;
       const results = await Promise.all(requestedIntervals.map(async timeframe => {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
