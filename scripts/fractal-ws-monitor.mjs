@@ -22,7 +22,7 @@ function dueTimeframes(now) {
       : timeframe === "1h" ? d.toISOString().slice(0, 13)
       : timeframe === "15m" ? d.toISOString().slice(0, 15) + "-" + Math.floor(minute / 15)
       : timeframe === "5m" ? d.toISOString().slice(0, 15) + "-" + Math.floor(minute / 5)
-      : d.toISOString().slice(0, 16);
+      : d.toISOString().slice(0, 16) + "-" + Math.floor(d.getUTCSeconds() / 10);
     return { timeframe, key };
   }).filter(item => lastRun.get(item.timeframe) !== item.key);
 }
