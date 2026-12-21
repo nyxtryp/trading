@@ -66,11 +66,11 @@ async function getJsonWithRetry<T>(base: string, path: string, timeout = 12000, 
   }
   throw lastError instanceof Error ? lastError : new Error("Market data request failed");
 }
-function closedCandles(data: Kline[]) { return data.slice(0, -1); }
-function findFractals(data: Kline[]): FractalPoint {
+function closedCandles(data: Kline[], scanTime: number) { return data.filter(k => Number.isFinite(number(k[6])) && number(k[6]) < scanTime); }
+function findFractals(data: Kline[], scanTime: number): FractalPoint {
   // Three-candle pivot, confirmed only after the right candle closes.
   // Candle colors and wick size grade quality; they never gate geometry.
-  const candles = closedCandles(data);
+  const candles = closedCandles(data, scanTime);
   const highs: { price: number; index: number; confirmedAt: string; pivotRed: boolean; rightRed: boolean; rejectionWick: boolean }[] = [];
   const lows: { price: number; index: number; confirmedAt: string; pivotGreen: boolean; rightGreen: boolean; rejectionWick: boolean }[] = [];
   for (let i = 1; i < candles.length - 1; i++) {
@@ -104,29 +104,29 @@ function median(values: number[]) {
   const mid = Math.floor(sorted.length / 2);
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
-function volumeRatio(data: Kline[], lookback: number) {
+function volumeRatio(data: Kline[], lookback: number, scanTime: number) {
   const candles = closedCandles(data);
   if (candles.length < lookback + 1) return 0;
   const current = number(candles[candles.length - 1][7]);
   const baseline = median(candles.slice(-(lookback + 1), -1).map(k => number(k[7])));
   return baseline > 0 ? current / baseline : 0;
 }
-function returnPct(data: Kline[], periods: number) {
+function returnPct(data: Kline[], periods: number, scanTime: number) {
   const candles = closedCandles(data);
   if (candles.length <= periods) return 0;
   const previousClose = number(candles[candles.length - periods - 1][4]);
   const lastClose = number(candles[candles.length - 1][4]);
   return previousClose > 0 ? (lastClose / previousClose - 1) * 100 : 0;
 }
-function recentVolumeAcceleration(data: Kline[]) {
+function recentVolumeAcceleration(data: Kline[], scanTime: number) {
   const candles = closedCandles(data);
   if (candles.length < 22) return 0;
   const recent = candles.slice(-3).map(k => number(k[7]));
   const baseline = median(candles.slice(-21, -3).map(k => number(k[7])));
   return baseline > 0 ? (recent.reduce((a, b) => a + b, 0) / recent.length) / baseline : 0;
 }
-function aggregateBuyRatio(data: Kline[]) {
-  const candles = closedCandles(data).slice(-3);
+function aggregateBuyRatio(data: Kline[], scanTime: number) {
+  const candles = closedCandles(data, scanTime).slice(-3);
   const quoteVolume = candles.reduce((sum, k) => sum + number(k[7]), 0);
   const takerBuy = candles.reduce((sum, k) => sum + number(k[10]), 0);
   return quoteVolume > 0 ? takerBuy / quoteVolume : 0.5;
@@ -146,7 +146,7 @@ async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => 
 type DexFeedItem = { chainId?: string; tokenAddress?: string; description?: string | null; links?: { type?: string; label?: string; url?: string }[] };
 type DexPair = { chainId?: string; baseToken?: { address?: string; symbol?: string }; liquidity?: { usd?: number } | null; volume?: { h24?: number } };
 type AggTrade = { p: string; q: string; m: boolean; T: number };
-function rangeCompression(data: Kline[], lookback = 12) {
+function rangeCompression(data: Kline[], lookback: number, scanTime: number) {
   const candles = closedCandles(data);
   if (candles.length < lookback + 1) return 1;
   const current = number(candles[candles.length - 1][2]) - number(candles[candles.length - 1][3]);
@@ -215,7 +215,8 @@ async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
 }
 
 export async function GET(request: Request) {
-  const checkedAt = new Date().toISOString();
+  const scanTime = Date.now();
+  const checkedAt = new Date(scanTime).toISOString();
   try {
     const [exchange, tickers, premiums, socialMap] = await Promise.all([
       getJsonWithRetry<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo", 12000, 3, 3600),
@@ -244,26 +245,26 @@ export async function GET(request: Request) {
     const raw = await pool(universe, 6, async ticker => {
       const symbol = ticker.symbol;
       const [m1, m5, m15, h1, h4, d1, oi] = await Promise.all([
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2, 60),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2, 300),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=700`, 12000, 2, 900),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=100`, 12000, 2, 3600),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=100`, 12000, 2, 14400),
-        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1d&limit=100`, 12000, 2, 3600),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1m&limit=92`, 12000, 2, 15),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=5m&limit=48`, 12000, 2, 15),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=15m&limit=700`, 12000, 2, 15),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1h&limit=100`, 12000, 2, 15),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=4h&limit=100`, 12000, 2, 15),
+        getJsonWithRetry<Kline[]>(API, `/fapi/v1/klines?symbol=${symbol}&interval=1d&limit=100`, 12000, 2, 15),
         getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2, 300).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
       processedCount++;
-      const v1 = volumeRatio(m1, 60), v5 = volumeRatio(m5, 36), v15 = volumeRatio(m15, 18);
-      const sustainedVolumeRatio = recentVolumeAcceleration(m5);
+      const v1 = volumeRatio(m1, 60, scanTime), v5 = volumeRatio(m5, 36, scanTime), v15 = volumeRatio(m15, 18, scanTime);
+      const sustainedVolumeRatio = recentVolumeAcceleration(m5, scanTime);
       const tradeMetrics = { largeTradeCount: 0, largeTradeVolumeRatio: 0, largeBuyShare: 0 };
-      const compression1h = rangeCompression(h1), compression4h = rangeCompression(h4);
-      const change1m = returnPct(m1, 1), change5m = returnPct(m5, 1);
-      const change15m = returnPct(m15, 1), change1h = returnPct(h1, 1), change3h = returnPct(h1, 3), change6h = returnPct(h1, 6);
-      const takerBuyRatio = aggregateBuyRatio(m5), price = number(ticker.lastPrice);
+      const compression1h = rangeCompression(h1, 12, scanTime), compression4h = rangeCompression(h4, 12, scanTime);
+      const change1m = returnPct(m1, 1, scanTime), change5m = returnPct(m5, 1, scanTime);
+      const change15m = returnPct(m15, 1, scanTime), change1h = returnPct(h1, 1, scanTime), change3h = returnPct(h1, 3, scanTime), change6h = returnPct(h1, 6, scanTime);
+      const takerBuyRatio = aggregateBuyRatio(m5, scanTime), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
       const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0 ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
-      const fractals: FractalMap = { "1m": findFractals(m1), "5m": findFractals(m5), "15m": findFractals(m15), "1h": findFractals(h1), "4h": findFractals(h4), "1d": findFractals(d1) };
+      const fractals: FractalMap = { "1m": findFractals(m1, scanTime), "5m": findFractals(m5, scanTime), "15m": findFractals(m15, scanTime), "1h": findFractals(h1, scanTime), "4h": findFractals(h4, scanTime), "1d": findFractals(d1, scanTime) };
       const fractalSupport = [fractals["1m"].low, fractals["5m"].low, fractals["15m"].low, fractals["1h"].low, fractals["4h"].low, fractals["1d"].low].filter((x): x is number => x !== null && x < price);
       const fractalResistance = [fractals["1m"].high, fractals["5m"].high, fractals["15m"].high, fractals["1h"].high, fractals["4h"].high, fractals["1d"].high].filter((x): x is number => x !== null && x > price);
       const nearFractalSupport = fractalSupport.some(level => price <= level * 1.018);
@@ -281,7 +282,7 @@ export async function GET(request: Request) {
       const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
       const fractalSetup = fractalReversal || (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
       const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(5, 2 + freshFractalLows.length) + Math.min(2, greenRightFractalCount) + Math.min(5, bullishRejectionTimeframes.length * 2.5) + (change5m > 0 ? 1 : 0) + (takerBuyRatio >= 0.53 ? 1 : 0) : 0));
-      const closed5 = closedCandles(m5);
+      const closed5 = closedCandles(m5, scanTime);
       const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
       const nearResistance = resistance > 0 && price <= resistance * 1.012 && price >= resistance * 0.975;
