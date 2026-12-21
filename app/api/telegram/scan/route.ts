@@ -211,7 +211,7 @@ export async function POST(request: Request) {
       const requestedIntervals: Interval[] = requestedTimeframe ? [requestedTimeframe] : intervals;
       const results = await Promise.all(requestedIntervals.map(async timeframe => {
         try {
-          const data = await getJson<Kline>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
+          const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
           const evaluatedAt = Date.now();
           return [timeframe, detectFractals(data, evaluatedAt, timeframe), evaluatedAt] as const;
         } catch { return null; }
