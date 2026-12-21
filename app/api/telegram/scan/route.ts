@@ -231,6 +231,65 @@ export async function POST() {
     const olderSymbols = new Set(universe.map(t => t.symbol));
 
     let rawFractals = 0;
+    let messagesSent = 0, signalsSent = 0, failed = 0, imageFallbacks = 0;
+    const errors: string[] = [];
+    const deliveryTasks: Promise<void>[] = [];
+    let nextDeliveryStart = 0;
+    const enqueueImmediateDelivery = (signal: FractalSignal) => {
+      const task = (async () => {
+        const markerPath = "aicfa-telegram/sent/" + signalKey(signal) + ".json";
+        const alreadySent = await readJson<{ sentAt: string }>(markerPath);
+        if (alreadySent) return;
+        const waitMs = Math.max(0, nextDeliveryStart - Date.now());
+        nextDeliveryStart = Math.max(Date.now(), nextDeliveryStart) + 1100;
+        if (waitMs > 0) await new Promise(resolve => setTimeout(resolve, waitMs));
+        const candleQuality = signal.type === "LOW" ? "зелёная/зелёная" : "красная/красная";
+        const message =
+          "AICFA · " + signal.type + " / " + signal.direction + " · " + signal.symbol +
+          "\\nТаймфрейм: " + signal.timeframe +
+          "\\nУровень: " + signal.levelLabel + " " + price(signal.level) +
+          "\\nЦена при сигнале: " + price(signal.price) +
+          "\\nПотенциал: " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
+          "\\nПодтверждён: " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
+          " МСК" +
+          "\\nСвечи: " + candleQuality + " · фитиль ≥35%";
+        const sendStartedAt = new Date();
+        let chartImage: Uint8Array | null = null;
+        let renderError: string | null = null;
+        try {
+          chartImage = await renderFractalChart({
+            symbol: signal.symbol, direction: signal.direction, timeframe: signal.timeframe,
+            type: signal.type, level: signal.level, target: signal.target, price: signal.price,
+            potentialPct: signal.potentialPct, confirmedAt: signal.confirmedAt, pivotTime: signal.pivotTime, candles: signal.chartCandles,
+          });
+        } catch (error) {
+          renderError = error instanceof Error ? error.message : "PNG render failed";
+        }
+        const delivery = chartImage
+          ? await sendTelegramWithFallback(message, chartImage)
+          : { failures: await sendTelegramText(message), textFallback: true };
+        if (renderError || delivery.textFallback) {
+          imageFallbacks++;
+          errors.push("PNG unavailable for " + signal.symbol + " " + signal.timeframe + "; text alert sent instead" + (renderError ? ": " + renderError : " (Telegram rejected the photo)"));
+        }
+        if (delivery.failures.length) errors.push(...delivery.failures.map(value => "recipient delivery failed: " + value));
+        const sentAt = new Date();
+        await put(markerPath, JSON.stringify({ sentAt: sentAt.toISOString() }), {
+          access: "private", addRandomSuffix: false, contentType: "application/json",
+        });
+        deliveryDiagnostics.push({
+          symbol: signal.symbol, timeframe: signal.timeframe, type: signal.type,
+          confirmedAt: signal.confirmedAt, sendStartedAt: sendStartedAt.toISOString(),
+          sentAt: sentAt.toISOString(), delayMs: sentAt.getTime() - new Date(signal.confirmedAt).getTime(),
+        });
+        messagesSent++;
+        signalsSent++;
+      })().catch(error => {
+        failed++;
+        errors.push("Telegram signal " + signal.symbol + " " + signal.timeframe + ": " + (error instanceof Error ? error.message : "send failed"));
+      });
+      deliveryTasks.push(task);
+    };
     const signals = (await pool(universe, 16, async ticker => {
       const requestedIntervals: Interval[] = intervals;
       const results = await Promise.all(requestedIntervals.map(async timeframe => {
@@ -286,97 +345,20 @@ export async function POST() {
           }
         }
       }
+      // Start delivery as soon as this symbol's fresh fractals have been confirmed.
+      for (const signal of found) enqueueImmediateDelivery(signal);
       return found;
     })).filter((x): x is FractalSignal[] => Array.isArray(x)).flat();
 
-    const checked: { signal: FractalSignal; exists: boolean }[] = [];
-    for (let offset = 0; offset < signals.length; offset += 25) {
-      const slice = signals.slice(offset, offset + 25);
-      const results = await Promise.all(slice.map(async signal => {
-        try {
-          const exists = await readJson<{ sentAt: string }>("aicfa-telegram/sent/" + signalKey(signal) + ".json");
-          return { signal, exists: Boolean(exists) };
-        } catch {
-          return { signal, exists: true };
-        }
-      }));
-      checked.push(...results);
-    }
-    const freshSignals = checked.filter(item => !item.exists).map(item => item.signal);
-    const duplicates = checked.length - freshSignals.length;
-
-    // Send every fresh fractal as its own Telegram message; never bundle signals.
-    const orderedSignals = [...freshSignals].sort((a, b) =>
-      new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
-    );
-    // Keep each serverless invocation comfortably below Vercel's 60-second limit.
-    // Unsent signals are not marked as sent and remain eligible on the next 5-minute scan.
-    const MAX_SIGNALS_PER_RUN = 5;
-    const batchSignals = orderedSignals.slice(0, MAX_SIGNALS_PER_RUN);
-
-    let messagesSent = 0, signalsSent = 0, failed = 0, imageFallbacks = 0;
-    const errors: string[] = [];
-    for (let index = 0; index < batchSignals.length; index++) {
-      const signal = batchSignals[index];
-      const candleQuality = signal.type === "LOW" ? "зелёная/зелёная" : "красная/красная";
-      const message =
-        "AICFA · " + signal.type + " / " + signal.direction + " · " + signal.symbol +
-        "\nТаймфрейм: " + signal.timeframe +
-        "\nУровень: " + signal.levelLabel + " " + price(signal.level) +
-        "\nЦена при сигнале: " + price(signal.price) +
-        "\nПотенциал: " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
-        "\nПодтверждён: " + new Date(signal.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) +
-        " МСК" +
-        "\nСвечи: " + candleQuality + " · фитиль ≥35%" +
-        "\nГрафик: https://www.tradingview.com/chart/?symbol=BINANCE%3A" + signal.symbol + ".P";
-      try {
-        const sendStartedAt = new Date();
-        let chartImage: Uint8Array | null = null;
-        let renderError: string | null = null;
-        try {
-          chartImage = await renderFractalChart({
-            symbol: signal.symbol, direction: signal.direction, timeframe: signal.timeframe,
-            type: signal.type, level: signal.level, target: signal.target, price: signal.price,
-            potentialPct: signal.potentialPct, confirmedAt: signal.confirmedAt, pivotTime: signal.pivotTime, candles: signal.chartCandles,
-          });
-        } catch (error) {
-          renderError = error instanceof Error ? error.message : "PNG render failed";
-        }
-        const delivery = chartImage
-          ? await sendTelegramWithFallback(message, chartImage)
-          : { failures: await sendTelegramText(message), textFallback: true };
-        const recipientFailures = delivery.failures;
-        if (renderError || delivery.textFallback) {
-          imageFallbacks++;
-          errors.push("PNG unavailable for " + signal.symbol + " " + signal.timeframe + "; text alert sent instead" + (renderError ? ": " + renderError : " (Telegram rejected the photo)"));
-        }
-        const sentAt = new Date();
-        if (recipientFailures.length) errors.push(...recipientFailures.map(value => "recipient delivery failed: " + value));
-        await put("aicfa-telegram/sent/" + signalKey(signal) + ".json", JSON.stringify({ sentAt: sentAt.toISOString() }), {
-          access: "private", addRandomSuffix: false, contentType: "application/json",
-        });
-        deliveryDiagnostics.push({
-          symbol: signal.symbol, timeframe: signal.timeframe, type: signal.type,
-          confirmedAt: signal.confirmedAt, sendStartedAt: sendStartedAt.toISOString(),
-          sentAt: sentAt.toISOString(), delayMs: sentAt.getTime() - new Date(signal.confirmedAt).getTime(),
-        });
-        messagesSent++;
-        signalsSent++;
-      } catch (error) {
-        failed++;
-        errors.push("Telegram signal " + signal.symbol + " " + signal.timeframe + ": " + (error instanceof Error ? error.message : "send failed"));
-      }
-      // Stay comfortably below Telegram's per-chat message rate limit.
-      if (index < batchSignals.length - 1) await new Promise(resolve => setTimeout(resolve, 1200));
-    }
+    // Wait for deliveries already started during scanning; there is no deferred batch.
+    await Promise.all(deliveryTasks);
 
     return NextResponse.json({
       ok: true, scanStartedAt: scanStartedAt.toISOString(), scanFinishedAt: new Date().toISOString(),
       scannedSymbols: universe.length, olderTimeframeSymbols: olderSymbols.size,
-      rawFractals, strongFractals: signals.length, freshSignals: orderedSignals.length,
-      batchLimit: MAX_SIGNALS_PER_RUN, deferredSignals: Math.max(0, orderedSignals.length - batchSignals.length),
+      rawFractals, strongFractals: signals.length, freshSignals: signals.length,
       messagesSent, signalsSent, imageFallbacks,
-      duplicateFractals: duplicates, failedMessages: failed, errors, deliveryDiagnostics,
+      failedMessages: failed, errors, deliveryDiagnostics,
     });
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Telegram scan failed" }, { status: 500 });
