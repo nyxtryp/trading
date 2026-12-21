@@ -76,22 +76,36 @@ async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => 
 
 function num(value: unknown) { return Number(value ?? 0); }
 
-function detectFractals(data: Kline[]): Fractal {
-  const candles = data.slice(0, -1);
+function detectFractals(data: Kline[], scanTime: number): Fractal {
+  // Binance returns the current, still-forming candle as the final row.
+  // Determine closure from the exchange close timestamp instead of blindly
+  // dropping the last row: this keeps the pivot/confirmation indices exact
+  // even when a scan lands on a candle boundary.
+  const candles = data.filter(k => {
+    const openTime = num(k[0]), open = num(k[1]), high = num(k[2]), low = num(k[3]);
+    const close = num(k[4]), closeTime = num(k[6]);
+    return Number.isFinite(openTime) && Number.isFinite(open) &&
+      Number.isFinite(high) && Number.isFinite(low) && Number.isFinite(close) &&
+      Number.isFinite(closeTime) && closeTime < scanTime &&
+      openTime > 0 && low > 0 && high >= low && open > 0 && close > 0;
+  });
+  candles.sort((a, b) => num(a[0]) - num(b[0]));
   const highs: { price: number; index: number; confirmedAt: string; pivotRed: boolean; rightRed: boolean; wick: boolean }[] = [];
   const lows: { price: number; index: number; confirmedAt: string; pivotGreen: boolean; rightGreen: boolean; wick: boolean }[] = [];
   for (let i = 1; i < candles.length - 1; i++) {
     const pivot = candles[i], right = candles[i + 1], left = candles[i - 1];
     const open = num(pivot[1]), high = num(pivot[2]), low = num(pivot[3]), close = num(pivot[4]);
+    const leftHigh = num(left[2]), rightHigh = num(right[2]);
+    const leftLow = num(left[3]), rightLow = num(right[3]);
     const rightOpen = num(right[1]), rightClose = num(right[4]);
     const range = high - low;
     const upperWick = range > 0 ? (high - Math.max(open, close)) / range : 0;
     const lowerWick = range > 0 ? (Math.min(open, close) - low) / range : 0;
     const confirmedAt = new Date(num(right[6])).toISOString();
-    if (high > num(left[2]) && high > num(right[2])) {
+    if (high > leftHigh && high > rightHigh) {
       highs.push({ price: high, index: i, confirmedAt, pivotRed: close < open, rightRed: rightClose < rightOpen, wick: upperWick >= 0.35 });
     }
-    if (low < num(left[3]) && low < num(right[3])) {
+    if (low < leftLow && low < rightLow) {
       lows.push({ price: low, index: i, confirmedAt, pivotGreen: close > open, rightGreen: rightClose > rightOpen, wick: lowerWick >= 0.35 });
     }
   }
@@ -222,7 +236,7 @@ export async function POST() {
       const results = await Promise.all(requestedIntervals.map(async timeframe => {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
-          return [timeframe, detectFractals(data)] as const;
+          return [timeframe, detectFractals(data, scanStartedAt.getTime())] as const;
         } catch {
           return null;
         }
