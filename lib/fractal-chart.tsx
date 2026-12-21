@@ -11,6 +11,7 @@ type ChartInput = {
   price: number;
   potentialPct: number;
   confirmedAt: string;
+  pivotTime: number;
   candles: Kline[];
 };
 
@@ -32,7 +33,22 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
   const y = (price: number) => plotTop + ((max - price) / (max - min)) * plotHeight;
   const step = plotWidth / Math.max(candles.length, 1);
   const candleWidth = Math.max(8, Math.min(20, step * 0.56));
-  const pivotIndex = candles.length - 2;
+  const pivotIndex = candles.findIndex(c => n(c[0]) === input.pivotTime);
+  if (pivotIndex < 1 || pivotIndex >= candles.length - 1) {
+    throw new Error("Pivot candle timestamp is missing from chart data");
+  }
+  const pivot = candles[pivotIndex];
+  const left = candles[pivotIndex - 1];
+  const right = candles[pivotIndex + 1];
+  const pivotExtreme = n(input.type === "LOW" ? pivot[3] : pivot[2]);
+  const leftExtreme = n(input.type === "LOW" ? left[3] : left[2]);
+  const rightExtreme = n(input.type === "LOW" ? right[3] : right[2]);
+  if (input.type === "LOW" ? !(pivotExtreme < leftExtreme && pivotExtreme < rightExtreme) : !(pivotExtreme > leftExtreme && pivotExtreme > rightExtreme)) {
+    throw new Error("Chart OHLC does not confirm the selected " + input.type + " fractal");
+  }
+  if (Math.abs(pivotExtreme - input.level) > Math.max(Math.abs(input.level) * 1e-10, 1e-12)) {
+    throw new Error("Chart pivot price does not match signal level");
+  }
   const isLong = input.direction === "LONG";
   const accent = isLong ? "#27d6a0" : "#ff657a";
   const confirmed = new Date(input.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
