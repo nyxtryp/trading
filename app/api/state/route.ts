@@ -116,7 +116,7 @@ export async function GET(request: Request) {
       started: true,
       settings: { initialCapital: initial, dailyRate: rate, duration, startDate: s.start_date },
       today, currentDay, actualCapital: actual, plannedCapital: target,
-      bank: Math.max(0, actual - bankBaseline - totalAdjustments), lag: Math.max(0, bankBaseline - actual),
+      bank: Math.max(0, actual - bankBaseline - totalAdjustments), lag: Math.max(0, bankBaseline + totalAdjustments - actual),
       totalPnl, totalAdjustments, freeDays, todayPnl: daily[today]?.pnl || 0, todayTrades: daily[today]?.count || 0,
       finished: rawDay > duration, plan, trades,
     });
