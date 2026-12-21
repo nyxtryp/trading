@@ -76,7 +76,7 @@ async function pool<T, R>(items: T[], concurrency: number, worker: (item: T) => 
 
 function num(value: unknown) { return Number(value ?? 0); }
 
-function detectFractals(data: Kline[], scanTime: number): Fractal {
+function detectFractals(data: Kline[], scanTime: number, timeframe: Interval): Fractal {
   // Binance returns the current, still-forming candle as the final row.
   // Determine closure from the exchange close timestamp instead of blindly
   // dropping the last row: this keeps the pivot/confirmation indices exact
@@ -86,7 +86,7 @@ function detectFractals(data: Kline[], scanTime: number): Fractal {
     const close = num(k[4]), closeTime = num(k[6]);
     return Number.isFinite(openTime) && Number.isFinite(open) &&
       Number.isFinite(high) && Number.isFinite(low) && Number.isFinite(close) &&
-      Number.isFinite(closeTime) && closeTime < scanTime &&
+      Number.isFinite(closeTime) && closeTime === openTime + intervalMs[timeframe] - 1 && closeTime < scanTime &&
       openTime > 0 && low > 0 && high >= low && open > 0 && close > 0;
   });
   candles.sort((a, b) => num(a[0]) - num(b[0]));
@@ -94,6 +94,9 @@ function detectFractals(data: Kline[], scanTime: number): Fractal {
   const lows: { price: number; index: number; confirmedAt: string; pivotGreen: boolean; rightGreen: boolean; wick: boolean }[] = [];
   for (let i = 1; i < candles.length - 1; i++) {
     const pivot = candles[i], right = candles[i + 1], left = candles[i - 1];
+    // A three-candle fractal is valid only when all three OHLC bars are consecutive.
+    if (num(pivot[0]) - num(left[0]) !== intervalMs[timeframe] ||
+        num(right[0]) - num(pivot[0]) !== intervalMs[timeframe]) continue;
     const open = num(pivot[1]), high = num(pivot[2]), low = num(pivot[3]), close = num(pivot[4]);
     const leftHigh = num(left[2]), rightHigh = num(right[2]);
     const leftLow = num(left[3]), rightLow = num(right[3]);
@@ -272,6 +275,8 @@ export async function POST(request: Request) {
         const message =
           "AICFA · " + signal.type + " / " + signal.direction + " · " + signal.symbol +
           "\\nТаймфрейм: " + signal.timeframe +
+          "\\nЭкстремум: " + new Date(signal.pivotTime).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) + " МСК" +
+          "\\nПодтверждающая свеча: " + new Date(new Date(signal.confirmedAt).getTime() - intervalMs[signal.timeframe] + 1).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" }) + " МСК" +
           "\\nУровень: " + signal.levelLabel + " " + price(signal.level) +
           "\\nЦена при сигнале: " + price(signal.price) +
           "\\nПотенциал: " + signal.potentialPct.toFixed(2) + "% → " + price(signal.target) +
@@ -321,7 +326,7 @@ export async function POST(request: Request) {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
           const evaluatedAt = Date.now();
-          return [timeframe, detectFractals(data, evaluatedAt), evaluatedAt] as const;
+          return [timeframe, detectFractals(data, evaluatedAt, timeframe), evaluatedAt] as const;
         } catch {
           return null;
         }
