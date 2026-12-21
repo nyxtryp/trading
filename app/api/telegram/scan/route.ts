@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 type Kline = (string | number)[];
-type Interval = "5m" | "15m" | "1h" | "4h" | "1d";
+type Interval = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
 type FractalSignal = {
   symbol: string;
   type: "LOW" | "HIGH";
@@ -40,8 +40,8 @@ type Fractal = {
 };
 
 const API = "https://fapi.binance.com";
-const intervals: Interval[] = ["5m", "15m", "1h", "4h", "1d"];
-const intervalMs: Record<Interval, number> = { "5m": 5 * 60_000, "15m": 15 * 60_000, "1h": 60 * 60_000, "4h": 4 * 60 * 60_000, "1d": 24 * 60 * 60_000 };
+const intervals: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
+const intervalMs: Record<Interval, number> = { "1m": 60_000, "5m": 5 * 60_000, "15m": 15 * 60_000, "1h": 60 * 60_000, "4h": 4 * 60 * 60_000, "1d": 24 * 60 * 60_000 };
 const CONFIRMATION_GRACE_MS = 90_000;
 const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT", "USDEUSDT", "USDSUSDT", "USTCUSDT"]);
 
@@ -236,21 +236,24 @@ export async function POST() {
       const results = await Promise.all(requestedIntervals.map(async timeframe => {
         try {
           const data = await getJson<Kline[]>("/fapi/v1/klines?symbol=" + ticker.symbol + "&interval=" + timeframe + "&limit=100");
-          return [timeframe, detectFractals(data, scanStartedAt.getTime())] as const;
+          const evaluatedAt = Date.now();
+          return [timeframe, detectFractals(data, evaluatedAt), evaluatedAt] as const;
         } catch {
           return null;
         }
       }));
-      const byTf = new Map<Interval, Fractal>();
-      for (const result of results) if (result) byTf.set(result[0], result[1]);
+      const byTf = new Map<Interval, { fractal: Fractal; evaluatedAt: number }>();
+      for (const result of results) if (result) byTf.set(result[0], { fractal: result[1], evaluatedAt: result[2] });
       const currentPrice = num(ticker.lastPrice);
       const found: FractalSignal[] = [];
       for (const timeframe of intervals) {
-        const fractal = byTf.get(timeframe);
-        if (!fractal) continue;
+        const snapshot = byTf.get(timeframe);
+        if (!snapshot) continue;
+        const fractal = snapshot.fractal;
+        const evaluatedAt = snapshot.evaluatedAt;
         // Alert only when the right-hand confirmation candle is the latest CLOSED candle.
         // age === 1 means the fractal has just become confirmed; older fractals are never replayed.
-        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt && isFreshConfirmation(fractal.lowConfirmedAt, timeframe, scanStartedAt.getTime())) {
+        if (fractal.low !== null && fractal.lowAge !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt && isFreshConfirmation(fractal.lowConfirmedAt, timeframe, evaluatedAt)) {
           rawFractals++;
           const target = fractal.high !== null && fractal.high > currentPrice ? fractal.high : null;
           const potentialPct = target ? (target / currentPrice - 1) * 100 : null;
@@ -266,7 +269,7 @@ export async function POST() {
             });
           }
         }
-        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge === 1 && fractal.highConfirmedAt && isFreshConfirmation(fractal.highConfirmedAt, timeframe, scanStartedAt.getTime())) {
+        if (fractal.high !== null && fractal.highAge !== null && fractal.highAge === 1 && fractal.highConfirmedAt && isFreshConfirmation(fractal.highConfirmedAt, timeframe, evaluatedAt)) {
           rawFractals++;
           const target = fractal.low !== null && fractal.low < currentPrice ? fractal.low : null;
           const potentialPct = target ? ((currentPrice - target) / currentPrice) * 100 : null;
