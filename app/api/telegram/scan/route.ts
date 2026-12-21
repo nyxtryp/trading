@@ -254,3 +254,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Telegram scan failed" }, { status: 500 });
   }
 }
+
+
+export async function GET() {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) {
+    return NextResponse.json({ tokenPresent: !!token, chatIdPresent: !!chatId }, { status: 500 });
+  }
+  const check = async (method: string, params = "") => {
+    try {
+      const response = await fetch("https://api.telegram.org/bot" + token + "/" + method + params, { signal: AbortSignal.timeout(12000), cache: "no-store" });
+      const body = await response.json() as { ok?: boolean; description?: string; error_code?: number; result?: { username?: string; first_name?: string; id?: number; type?: string; title?: string } };
+      return { httpStatus: response.status, ok: !!body.ok, errorCode: body.error_code ?? null, description: body.description ?? null, result: body.result ? { username: body.result.username, first_name: body.result.first_name, id: body.result.id, type: body.result.type, title: body.result.title } : null };
+    } catch (error) {
+      return { ok: false, description: error instanceof Error ? error.message : String(error) };
+    }
+  };
+  const me = await check("getMe");
+  const chat = me.ok ? await check("getChat", "?chat_id=" + encodeURIComponent(chatId)) : null;
+  return NextResponse.json({ tokenPresent: true, chatIdPresent: true, getMe: me, getChat: chat });
+}
