@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 295
     steps:
+      - name: Check out scanner code
+        uses: actions/checkout@v4
       - name: Start persistent Binance WebSocket fractal monitor
         uses: actions/setup-node@v4
         with:
