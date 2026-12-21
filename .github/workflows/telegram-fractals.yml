@@ -5,7 +5,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"
+    - cron: "0 */5 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -13,16 +13,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  scan-and-notify:
-    runs-on: ubuntu-slim
-    timeout-minutes: 2
+  websocket-monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 295
     steps:
-      - name: Scan Binance fractals and send Telegram alerts
-        env:
-          AICFA_SCAN_URL: https://www.aicfa.ru/api/telegram/scan
-        run: |
-          set -euo pipefail
-          curl --fail-with-body --silent --show-error \
-            --request POST \
-            --max-time 65 \
-            "$AICFA_SCAN_URL"
+      - name: Start persistent Binance WebSocket fractal monitor
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Monitor closed candles and trigger instant Telegram checks
+        run: node scripts/fractal-ws-monitor.mjs
