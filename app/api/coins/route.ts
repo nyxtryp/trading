@@ -215,8 +215,8 @@ async function fetchSocialSignals(): Promise<Map<string, SocialSignal>> {
 }
 
 export async function GET(request: Request) {
-  const scanTime = Date.now();
-  const checkedAt = new Date(scanTime).toISOString();
+  const scanStartedAt = Date.now();
+  const checkedAt = new Date(scanStartedAt).toISOString();
   try {
     const [exchange, tickers, premiums, socialMap] = await Promise.all([
       getJsonWithRetry<{ symbols: ExchangeSymbol[] }>(API, "/fapi/v1/exchangeInfo", 12000, 3, 3600),
@@ -254,17 +254,18 @@ export async function GET(request: Request) {
         getJsonWithRetry<{ sumOpenInterest: string; timestamp: number }[]>(API, `/futures/data/openInterestHist?symbol=${symbol}&period=5m&limit=13`, 12000, 2, 300).catch(() => []),
       ]);
       if (m1.length < 32 || m5.length < 22 || m15.length < 17 || h1.length < 13 || h4.length < 13) return null;
+      const symbolScanTime = Date.now();
       processedCount++;
-      const v1 = volumeRatio(m1, 60, scanTime), v5 = volumeRatio(m5, 36, scanTime), v15 = volumeRatio(m15, 18, scanTime);
-      const sustainedVolumeRatio = recentVolumeAcceleration(m5, scanTime);
+      const v1 = volumeRatio(m1, 60, symbolScanTime), v5 = volumeRatio(m5, 36, symbolScanTime), v15 = volumeRatio(m15, 18, symbolScanTime);
+      const sustainedVolumeRatio = recentVolumeAcceleration(m5, symbolScanTime);
       const tradeMetrics = { largeTradeCount: 0, largeTradeVolumeRatio: 0, largeBuyShare: 0 };
-      const compression1h = rangeCompression(h1, 12, scanTime), compression4h = rangeCompression(h4, 12, scanTime);
-      const change1m = returnPct(m1, 1, scanTime), change5m = returnPct(m5, 1, scanTime);
-      const change15m = returnPct(m15, 1, scanTime), change1h = returnPct(h1, 1, scanTime), change3h = returnPct(h1, 3, scanTime), change6h = returnPct(h1, 6, scanTime);
-      const takerBuyRatio = aggregateBuyRatio(m5, scanTime), price = number(ticker.lastPrice);
+      const compression1h = rangeCompression(h1, 12, symbolScanTime), compression4h = rangeCompression(h4, 12, symbolScanTime);
+      const change1m = returnPct(m1, 1, symbolScanTime), change5m = returnPct(m5, 1, symbolScanTime);
+      const change15m = returnPct(m15, 1, symbolScanTime), change1h = returnPct(h1, 1, symbolScanTime), change3h = returnPct(h1, 3, symbolScanTime), change6h = returnPct(h1, 6, symbolScanTime);
+      const takerBuyRatio = aggregateBuyRatio(m5, symbolScanTime), price = number(ticker.lastPrice);
       const funding = premiumMap.get(symbol) ?? null;
       const oiChange1h = oi.length >= 2 && number(oi[0].sumOpenInterest) > 0 ? (number(oi[oi.length - 1].sumOpenInterest) / number(oi[0].sumOpenInterest) - 1) * 100 : null;
-      const fractals: FractalMap = { "1m": findFractals(m1, scanTime), "5m": findFractals(m5, scanTime), "15m": findFractals(m15, scanTime), "1h": findFractals(h1, scanTime), "4h": findFractals(h4, scanTime), "1d": findFractals(d1, scanTime) };
+      const fractals: FractalMap = { "1m": findFractals(m1, symbolScanTime), "5m": findFractals(m5, symbolScanTime), "15m": findFractals(m15, symbolScanTime), "1h": findFractals(h1, symbolScanTime), "4h": findFractals(h4, symbolScanTime), "1d": findFractals(d1, symbolScanTime) };
       const fractalSupport = [fractals["1m"].low, fractals["5m"].low, fractals["15m"].low, fractals["1h"].low, fractals["4h"].low, fractals["1d"].low].filter((x): x is number => x !== null && x < price);
       const fractalResistance = [fractals["1m"].high, fractals["5m"].high, fractals["15m"].high, fractals["1h"].high, fractals["4h"].high, fractals["1d"].high].filter((x): x is number => x !== null && x > price);
       const nearFractalSupport = fractalSupport.some(level => price <= level * 1.018);
@@ -278,11 +279,11 @@ export async function GET(request: Request) {
       const greenRightFractalCount = freshFractalLows.filter(([, f]) => f.lowRightGreen).length;
       const bullishRejectionTimeframes = freshFractalLows.filter(([, f]) => f.lowPivotGreen && f.lowRightGreen && f.lowRejectionWick).map(([tf]) => tf);
       const bearishRejectionTimeframes = (Object.entries(fractals) as [keyof FractalMap, FractalPoint][]).filter(([, f]) => f.high !== null && f.highAge !== null && f.highAge >= 1 && f.highAge <= 3 && f.highPivotRed && f.highRightRed && f.highRejectionWick).map(([tf]) => tf);
-      const fractalReversal = freshFractalLows.length > 0;
+      const fractalReversal = freshFractalLows.some(([, f]) => f.lowPivotGreen && f.lowRightGreen && f.lowRejectionWick);
       const fractalBreakout = [fractals["5m"].high, fractals["15m"].high].some(level => level !== null && price > level);
       const fractalSetup = fractalReversal || (risingFractalStructure && nearFractalSupport) || (nearFractalResistance && (v5 >= 1.1 || takerBuyRatio >= 0.52)) || (fractalBreakout && risingFractalStructure);
       const fractalScore = Math.min(20, (risingFractalStructure ? 5 : 0) + (nearFractalSupport ? 4 : 0) + (fractalBreakout ? 4 : 0) + (nearFractalResistance ? 2 : 0) + (fractalReversal ? Math.min(5, 2 + freshFractalLows.length) + Math.min(2, greenRightFractalCount) + Math.min(5, bullishRejectionTimeframes.length * 2.5) + (change5m > 0 ? 1 : 0) + (takerBuyRatio >= 0.53 ? 1 : 0) : 0));
-      const closed5 = closedCandles(m5, scanTime);
+      const closed5 = closedCandles(m5, symbolScanTime);
       const support = Math.min(...closed5.slice(-36).map(k => number(k[3])));
       const resistance = Math.max(...closed5.slice(-36).map(k => number(k[2])));
       const nearResistance = resistance > 0 && price <= resistance * 1.012 && price >= resistance * 0.975;
@@ -299,7 +300,7 @@ export async function GET(request: Request) {
       const anomaly = v1 >= 2.2 || v5 >= 1.65 || v15 >= 1.55 || sustainedVolumeRatio >= 1.45 ||
         sustainedRise || smoothTrend || steadyRise || multiHourTrend || earlyAcceleration || largeBuyActivity || compressionSetup || (oiChange1h !== null && oiChange1h >= 0.8) || change3h >= 2.2 || (takerBuyRatio >= 0.56 && change15m > 0.2) ||
         (social.score >= 4 && (number(ticker.quoteVolume) >= 500_000 || change24hPositive(ticker)));
-      return { ticker, symbol, price, funding, oiChange1h, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, fractalReversal, freshFractalTimeframes, bullishRejectionTimeframes, bearishRejectionTimeframes, multiHourTrend };
+      return { ticker, symbol, price, funding, oiChange1h, symbolScanTime, m15, v1, v5, v15, sustainedVolumeRatio, ...tradeMetrics, compression1h, compression4h, change1m, change5m, change15m, change1h, change3h, change6h, takerBuyRatio, support, resistance, nearResistance, nearSupport, breakout, social, anomaly: anomaly || fractalSetup, fractals, fractalSetup, fractalScore, fractalReversal, freshFractalTimeframes, bullishRejectionTimeframes, bearishRejectionTimeframes, multiHourTrend };
     });
     const marketRows = raw.filter((x): x is NonNullable<typeof x> => Boolean(x));
     // Telegram alerts are based on newly confirmed three-candle pivots, not on
@@ -309,24 +310,26 @@ export async function GET(request: Request) {
     const fractalSignals = marketRows.flatMap(item => alertTimeframes.flatMap(timeframe => {
       const fractal = item.fractals[timeframe];
       const signals = [];
-      if (fractal.low !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt) {
+      if (fractal.low !== null && fractal.lowAge === 1 && fractal.lowConfirmedAt &&
+          fractal.lowPivotGreen && fractal.lowRightGreen && fractal.lowRejectionWick) {
         const target = fractal.high !== null && fractal.high > item.price ? fractal.high : null;
-        signals.push({
+        const potentialPct = target ? (target / item.price - 1) * 100 : null;
+        if (target !== null && potentialPct !== null && potentialPct >= 1) signals.push({
           symbol: item.symbol, type: "LOW", direction: "LONG", timeframe,
           level: fractal.low, levelLabel: "Поддержка", price: item.price,
-          target, potentialPct: target ? (target / item.price - 1) * 100 : null,
-          confirmedAt: fractal.lowConfirmedAt,
+          target, potentialPct, confirmedAt: fractal.lowConfirmedAt,
           pivotGreen: fractal.lowPivotGreen, rightGreen: fractal.lowRightGreen,
           rejectionWick: fractal.lowRejectionWick,
         });
       }
-      if (fractal.high !== null && fractal.highAge === 1 && fractal.highConfirmedAt) {
+      if (fractal.high !== null && fractal.highAge === 1 && fractal.highConfirmedAt &&
+          fractal.highPivotRed && fractal.highRightRed && fractal.highRejectionWick) {
         const target = fractal.low !== null && fractal.low < item.price ? fractal.low : null;
-        signals.push({
+        const potentialPct = target ? (item.price / target - 1) * 100 : null;
+        if (target !== null && potentialPct !== null && potentialPct >= 1) signals.push({
           symbol: item.symbol, type: "HIGH", direction: "SHORT", timeframe,
           level: fractal.high, levelLabel: "Сопротивление", price: item.price,
-          target, potentialPct: target ? (item.price / target - 1) * 100 : null,
-          confirmedAt: fractal.highConfirmedAt,
+          target, potentialPct, confirmedAt: fractal.highConfirmedAt,
           pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
           rejectionWick: fractal.highRejectionWick,
         });
@@ -360,8 +363,8 @@ export async function GET(request: Request) {
       symbol: item.symbol, volume1m: item.v1, volume5m: item.v5, volume15m: item.v15,
       sustainedVolume: item.sustainedVolumeRatio, oiChange1h: item.oiChange1h,
       takerBuyRatio: item.takerBuyRatio, change1h: item.change1h,
-      currentVolume15m: number(closedCandles(item.m15, scanTime).slice(-1)[0]?.[7]),
-      historyVolume15m: closedCandles(item.m15, scanTime).slice(0, -1).map(candle => number(candle[7])),
+      currentVolume15m: number(closedCandles(item.m15, item.symbolScanTime).slice(-1)[0]?.[7]),
+      historyVolume15m: closedCandles(item.m15, item.symbolScanTime).slice(0, -1).map(candle => number(candle[7])),
     }));
     const baselineStats: Record<string, BaselineStats> = await calculateBaselineStats(baselineInput, checkedAt).catch(error => {
       console.error("Personal baseline lookup failed", error);
