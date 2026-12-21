@@ -212,14 +212,15 @@ export async function POST(request: Request) {
     let requestedTimeframe: Interval | null = null;
     try {
       const body = await request.json() as { symbol?: unknown; timeframe?: unknown };
-      if (typeof body.symbol === "string" && /^[A-Z0-9]{3,30}$/.test(body.symbol) &&
-          typeof body.timeframe === "string" && intervals.includes(body.timeframe as Interval)) {
-        requestedSymbol = body.symbol;
+      if (typeof body.timeframe === "string" && intervals.includes(body.timeframe as Interval)) {
         requestedTimeframe = body.timeframe as Interval;
+      }
+      if (typeof body.symbol === "string" && /^[A-Z0-9]{3,30}$/.test(body.symbol)) {
+        requestedSymbol = body.symbol;
       }
     } catch { /* Empty body means a full manual scan. */ }
 
-    if (!requestedSymbol || !requestedTimeframe) {
+    if (!requestedTimeframe) {
       const lockPath = "aicfa-telegram/control/last-run.json";
       const previous = await readJson<{ startedAt: number }>(lockPath);
       const now = Date.now();
