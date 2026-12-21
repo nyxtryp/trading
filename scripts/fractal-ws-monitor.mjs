@@ -49,6 +49,7 @@ async function scan(timeframe) {
 async function main() {
   console.log("AICFA fast polling monitor started. Binance requests are made from Vercel, not GitHub.");
   while (Date.now() - startedAt < RUN_FOR_MS) {
+    const loopStartedAt = Date.now();
     const due = dueTimeframes(Date.now());
     for (const item of due) {
       lastRun.set(item.timeframe, item.key);
@@ -58,7 +59,9 @@ async function main() {
         console.error(new Date().toISOString(), item.timeframe, "scan failed:", String(error));
       }
     }
-    await sleep(POLL_MS);
+    // Keep a fixed start-to-start cadence instead of adding scan duration
+    // to the ten-second polling interval.
+    await sleep(Math.max(0, POLL_MS - (Date.now() - loopStartedAt)));
   }
   console.log("Polling window finished; the next scheduled GitHub run will continue monitoring.");
 }
