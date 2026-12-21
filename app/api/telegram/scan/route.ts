@@ -248,6 +248,12 @@ export async function POST(request: Request) {
       : liquidUniverse;
     // Keep the Telegram universe bounded and scan every selected liquid contract on every alert timeframe.
     const olderSymbols = new Set(universe.map(t => t.symbol));
+    console.log("[AICFA] scan started", {
+      timeframe: requestedTimeframe ?? "all",
+      symbol: requestedSymbol ?? "universe",
+      symbols: universe.length,
+      at: new Date().toISOString(),
+    });
 
     let rawFractals = 0;
     let messagesSent = 0, signalsSent = 0, failed = 0, imageFallbacks = 0;
@@ -372,6 +378,14 @@ export async function POST(request: Request) {
     // Wait for deliveries already started during scanning; there is no deferred batch.
     await Promise.all(deliveryTasks);
 
+    console.log("[AICFA] scan finished", {
+      timeframe: requestedTimeframe ?? "all",
+      scannedSymbols: universe.length,
+      freshSignals: signals.length,
+      messagesSent,
+      failedMessages: failed,
+      elapsedMs: Date.now() - scanStartedAt.getTime(),
+    });
     return NextResponse.json({
       ok: true, scanStartedAt: scanStartedAt.toISOString(), scanFinishedAt: new Date().toISOString(),
       scannedSymbols: universe.length, olderTimeframeSymbols: olderSymbols.size,
