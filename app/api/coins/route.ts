@@ -105,21 +105,21 @@ function median(values: number[]) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 function volumeRatio(data: Kline[], lookback: number, scanTime: number) {
-  const candles = closedCandles(data);
+  const candles = closedCandles(data, scanTime);
   if (candles.length < lookback + 1) return 0;
   const current = number(candles[candles.length - 1][7]);
   const baseline = median(candles.slice(-(lookback + 1), -1).map(k => number(k[7])));
   return baseline > 0 ? current / baseline : 0;
 }
 function returnPct(data: Kline[], periods: number, scanTime: number) {
-  const candles = closedCandles(data);
+  const candles = closedCandles(data, scanTime);
   if (candles.length <= periods) return 0;
   const previousClose = number(candles[candles.length - periods - 1][4]);
   const lastClose = number(candles[candles.length - 1][4]);
   return previousClose > 0 ? (lastClose / previousClose - 1) * 100 : 0;
 }
 function recentVolumeAcceleration(data: Kline[], scanTime: number) {
-  const candles = closedCandles(data);
+  const candles = closedCandles(data, scanTime);
   if (candles.length < 22) return 0;
   const recent = candles.slice(-3).map(k => number(k[7]));
   const baseline = median(candles.slice(-21, -3).map(k => number(k[7])));
@@ -147,7 +147,7 @@ type DexFeedItem = { chainId?: string; tokenAddress?: string; description?: stri
 type DexPair = { chainId?: string; baseToken?: { address?: string; symbol?: string }; liquidity?: { usd?: number } | null; volume?: { h24?: number } };
 type AggTrade = { p: string; q: string; m: boolean; T: number };
 function rangeCompression(data: Kline[], lookback: number, scanTime: number) {
-  const candles = closedCandles(data);
+  const candles = closedCandles(data, scanTime);
   if (candles.length < lookback + 1) return 1;
   const current = number(candles[candles.length - 1][2]) - number(candles[candles.length - 1][3]);
   const baseline = candles.slice(-(lookback + 1), -1).map(k => number(k[2]) - number(k[3])).reduce((sum, value) => sum + value, 0) / lookback;
@@ -360,8 +360,8 @@ export async function GET(request: Request) {
       symbol: item.symbol, volume1m: item.v1, volume5m: item.v5, volume15m: item.v15,
       sustainedVolume: item.sustainedVolumeRatio, oiChange1h: item.oiChange1h,
       takerBuyRatio: item.takerBuyRatio, change1h: item.change1h,
-      currentVolume15m: number(closedCandles(item.m15).slice(-1)[0]?.[7]),
-      historyVolume15m: closedCandles(item.m15).slice(0, -1).map(candle => number(candle[7])),
+      currentVolume15m: number(closedCandles(item.m15, scanTime).slice(-1)[0]?.[7]),
+      historyVolume15m: closedCandles(item.m15, scanTime).slice(0, -1).map(candle => number(candle[7])),
     }));
     const baselineStats: Record<string, BaselineStats> = await calculateBaselineStats(baselineInput, checkedAt).catch(error => {
       console.error("Personal baseline lookup failed", error);
