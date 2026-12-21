@@ -1,6 +1,6 @@
 const SCAN_URL = "https://www.aicfa.ru/api/telegram/scan";
 const RUN_FOR_MS = 4 * 60 * 60 * 1000 + 50 * 60 * 1000;
-const POLL_MS = 10_000;
+const POLL_MS = 1_000;
 const startedAt = Date.now();
 const lastRun = new Map();
 
@@ -10,7 +10,7 @@ function dueTimeframes(now) {
   const d = new Date(now);
   const minute = d.getUTCMinutes();
   const hour = d.getUTCHours();
-  const due = ["1m"];
+  const due = [];
   if (minute % 5 === 0) due.push("5m");
   if (minute % 15 === 0) due.push("15m");
   if (minute === 0) due.push("1h");
@@ -22,7 +22,7 @@ function dueTimeframes(now) {
       : timeframe === "1h" ? d.toISOString().slice(0, 13)
       : timeframe === "15m" ? d.toISOString().slice(0, 15) + "-" + Math.floor(minute / 15)
       : timeframe === "5m" ? d.toISOString().slice(0, 15) + "-" + Math.floor(minute / 5)
-      : d.toISOString().slice(0, 16) + "-" + Math.floor(d.getUTCSeconds() / 10);
+      : d.toISOString().slice(0, 15) + "-" + Math.floor(minute / 5);
     return { timeframe, key };
   }).filter(item => lastRun.get(item.timeframe) !== item.key);
 }
@@ -51,14 +51,14 @@ async function main() {
   while (Date.now() - startedAt < RUN_FOR_MS) {
     const loopStartedAt = Date.now();
     const due = dueTimeframes(Date.now());
-    for (const item of due) {
-      lastRun.set(item.timeframe, item.key);
+    await Promise.all(due.map(async item => {
       try {
         await scan(item.timeframe);
+        lastRun.set(item.timeframe, item.key);
       } catch (error) {
         console.error(new Date().toISOString(), item.timeframe, "scan failed:", String(error));
       }
-    }
+    }));
     // Keep a fixed start-to-start cadence instead of adding scan duration
     // to the ten-second polling interval.
     await sleep(Math.max(0, POLL_MS - (Date.now() - loopStartedAt)));
