@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 type Kline = (string | number)[];
-type Interval = "1m" | "5m" | "15m" | "1h" | "4h" | "1d";
+type Interval = "5m" | "15m" | "1h" | "4h" | "1d";
 type FractalSignal = {
   symbol: string;
   type: "LOW" | "HIGH";
@@ -40,8 +40,8 @@ type Fractal = {
 };
 
 const API = "https://fapi.binance.com";
-const intervals: Interval[] = ["1m", "5m", "15m", "1h", "4h", "1d"];
-const intervalMs: Record<Interval, number> = { "1m": 60_000, "5m": 5 * 60_000, "15m": 15 * 60_000, "1h": 60 * 60_000, "4h": 4 * 60 * 60_000, "1d": 24 * 60 * 60_000 };
+const intervals: Interval[] = ["5m", "15m", "1h", "4h", "1d"];
+const intervalMs: Record<Interval, number> = { "5m": 5 * 60_000, "15m": 15 * 60_000, "1h": 60 * 60_000, "4h": 4 * 60 * 60_000, "1d": 24 * 60 * 60_000 };
 const CONFIRMATION_GRACE_MS = 90_000;
 const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSDUSDT", "USDPUSDT", "DAIUSDT", "USDEUSDT", "USDSUSDT", "USTCUSDT"]);
 
