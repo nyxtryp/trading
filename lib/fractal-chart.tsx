@@ -17,6 +17,7 @@ type ChartInput = {
 
 const n = (value: unknown) => Number(value ?? 0);
 const fmt = (value: number) => value >= 1 ? value.toFixed(5).replace(/0+$/, "").replace(/\.$/, "") : value.toPrecision(6);
+const timeLabel = (value: number) => new Date(value).toLocaleTimeString("ru-RU", { timeZone: "Europe/Moscow", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
 export async function renderFractalChart(input: ChartInput): Promise<Uint8Array> {
   const candles = input.candles.slice(-28);
@@ -51,7 +52,9 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
   }
   const isLong = input.direction === "LONG";
   const accent = isLong ? "#27d6a0" : "#ff657a";
-  const confirmed = new Date(input.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const confirmed = new Date(input.confirmedAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  const pivotLabel = timeLabel(n(pivot[0]));
+  const confirmationLabel = timeLabel(n(right[0]));
 
   const candleNodes = candles.map((c, i) => {
     const open = n(c[1]), high = n(c[2]), low = n(c[3]), close = n(c[4]);
@@ -108,11 +111,12 @@ export async function renderFractalChart(input: ChartInput): Promise<Uint8Array>
           {line(input.price, "#8ca5c3", "ЦЕНА", y(input.price) - plotTop, true)}
           {candleNodes}
         </div>
-        <div style={{ position: "absolute", left: 22, bottom: 14, display: "flex", color: "#8095ad", fontSize: 14 }}>Выделенная жёлтая свеча — экстремум фрактала · следующая свеча — подтверждение</div>
+        <div style={{ position: "absolute", left: plotLeft + pivotIndex * step - 44, top: 394, display: "flex", color: "#f5c451", fontSize: 12, fontWeight: 800, whiteSpace: "nowrap" }}>ПИВОТ {pivotLabel}</div>
+        <div style={{ position: "absolute", left: plotLeft + (pivotIndex + 1) * step - 44, top: 410, display: "flex", color: "#8ca5c3", fontSize: 12, fontWeight: 800, whiteSpace: "nowrap" }}>ПОДТВЕРЖДЕНИЕ {confirmationLabel}</div>
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", marginTop: 10, color: "#8297b0", fontSize: 13 }}>
-        <div>BINANCE USDⓈ-M · OHLC</div>
-        <div>Потенциал от текущей цены до целевого уровня</div>
+        <div>BINANCE USDⓈ-M · OHLC · время свечей МСК</div>
+        <div>Жёлтая свеча — экстремум · следующая — подтверждение</div>
       </div>
     </div>,
     { width: 1200, height: 675 }
