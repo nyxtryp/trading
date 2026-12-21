@@ -20,6 +20,7 @@ type FractalSignal = {
   target: number;
   potentialPct: number;
   confirmedAt: string;
+  pivotTime: number;
   pivotGreen?: boolean;
   rightGreen?: boolean;
   pivotRed?: boolean;
@@ -244,6 +245,7 @@ export async function POST() {
               symbol: ticker.symbol, type: "LOW", direction: "LONG", timeframe,
               level: fractal.low, levelLabel: "Поддержка", price: currentPrice,
               target, potentialPct, confirmedAt: fractal.lowConfirmedAt,
+              pivotTime: num(fractal.candles[fractal.lowIndex!][0]),
               pivotGreen: fractal.lowPivotGreen, rightGreen: fractal.lowRightGreen,
               rejectionWick: fractal.lowRejectionWick,
               chartCandles: fractal.candles.slice(Math.max(0, fractal.lowIndex! - 20), fractal.lowIndex! + 2),
@@ -259,6 +261,7 @@ export async function POST() {
               symbol: ticker.symbol, type: "HIGH", direction: "SHORT", timeframe,
               level: fractal.high, levelLabel: "Сопротивление", price: currentPrice,
               target, potentialPct, confirmedAt: fractal.highConfirmedAt,
+              pivotTime: num(fractal.candles[fractal.highIndex!][0]),
               pivotRed: fractal.highPivotRed, rightRed: fractal.highRightRed,
               rejectionWick: fractal.highRejectionWick,
               chartCandles: fractal.candles.slice(Math.max(0, fractal.highIndex! - 20), fractal.highIndex! + 2),
@@ -317,7 +320,7 @@ export async function POST() {
           chartImage = await renderFractalChart({
             symbol: signal.symbol, direction: signal.direction, timeframe: signal.timeframe,
             type: signal.type, level: signal.level, target: signal.target, price: signal.price,
-            potentialPct: signal.potentialPct, confirmedAt: signal.confirmedAt, candles: signal.chartCandles,
+            potentialPct: signal.potentialPct, confirmedAt: signal.confirmedAt, pivotTime: signal.pivotTime, candles: signal.chartCandles,
           });
         } catch (error) {
           renderError = error instanceof Error ? error.message : "PNG render failed";
