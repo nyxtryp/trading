@@ -34,12 +34,38 @@ const excluded = new Set(["PAXGUSDT", "XAUTUSDT", "USDCUSDT", "FDUSDUSDT", "TUSD
 
 async function readJson<T>(pathname: string): Promise<T | null> {
   const token = process.env.BLOB_READ_WRITE_TOKEN;
-  if (!token) throw new Error("BLOB_READ_WRITE_TOKEN is missing");
-  // Prefer the store-scoped static token explicitly; otherwise the SDK may select
-  // a Vercel OIDC identity that has no read permission for this private store.
-  const blob = await get(pathname, { access: "private", token });
-  if (!blob) return null;
-  return JSON.parse(await new Response(blob.stream).text()) as T;
+  if (!token) {
+    console.error("[AICFA] Blob marker read skipped: BLOB_READ_WRITE_TOKEN is missing");
+    return null;
+  }
+  try {
+    const blob = await get(pathname, { access: "private", token });
+    if (!blob) return null;
+    return JSON.parse(await new Response(blob.stream).text()) as T;
+  } catch (error) {
+    // Marker storage must never block a live Telegram alert.
+    console.error("[AICFA] Blob marker read failed; continuing without dedupe marker", {
+      pathname, reason: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+}
+async function writeJson(pathname: string, value: unknown) {
+  const token = process.env.BLOB_READ_WRITE_TOKEN;
+  if (!token) {
+    console.error("[AICFA] Blob marker write skipped: BLOB_READ_WRITE_TOKEN is missing");
+    return;
+  }
+  try {
+    await put(pathname, JSON.stringify(value), {
+      access: "private", token, addRandomSuffix: false, allowOverwrite: true, contentType: "application/json",
+    });
+  } catch (error) {
+    // The Telegram send is authoritative; marker persistence is best-effort.
+    console.error("[AICFA] Blob marker write failed after processing signal", {
+      pathname, reason: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 async function getJson<T>(path: string, cacheSeconds = 0): Promise<T> {
   const options = cacheSeconds > 0 ? { next: { revalidate: cacheSeconds }, signal: AbortSignal.timeout(12000) } : { cache: "no-store" as const, signal: AbortSignal.timeout(12000) };
@@ -151,7 +177,6 @@ export async function POST(request: Request) {
   const scanStartedAt = new Date();
   const deliveryDiagnostics: { symbol: string; timeframe: Interval; type: "LOW" | "HIGH"; confirmedAt: string; sendStartedAt: string; sentAt: string; delayMs: number }[] = [];
   try {
-    if (!process.env.BLOB_READ_WRITE_TOKEN) return NextResponse.json({ error: "Vercel Blob is not configured" }, { status: 500 });
     if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHAT_ID) return NextResponse.json({ error: "Telegram credentials are not configured" }, { status: 500 });
     let requestedSymbol: string | null = null, requestedTimeframe: Interval | null = null;
     try {
@@ -162,7 +187,7 @@ export async function POST(request: Request) {
     if (!requestedTimeframe) {
       const lockPath = "aicfa-telegram/control/last-run.json", previous = await readJson<{ startedAt: number }>(lockPath), now = Date.now();
       if (previous && now - previous.startedAt < 4 * 60 * 1000) return NextResponse.json({ ok: true, skipped: "rate-limited", retryAfterMs: 4 * 60 * 1000 - (now - previous.startedAt) });
-      await put(lockPath, JSON.stringify({ startedAt: now }), { access: "private", token: process.env.BLOB_READ_WRITE_TOKEN!, addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+      await writeJson(lockPath, { startedAt: now });
     }
     const [exchange, tickers] = await Promise.all([
       getJson<{ symbols: ExchangeSymbol[] }>("/fapi/v1/exchangeInfo", 3600), getJson<Ticker[]>("/fapi/v1/ticker/24hr", 10),
@@ -200,7 +225,7 @@ export async function POST(request: Request) {
         if (renderError || delivery.textFallback) { imageFallbacks++; errors.push("PNG unavailable for " + signal.symbol + " " + signal.timeframe + "; text alert sent instead" + (renderError ? ": " + renderError : " (Telegram rejected the photo)")); }
         if (delivery.failures.length) errors.push(...delivery.failures.map(value => "recipient delivery failed: " + value));
         const sentAt = new Date();
-        await put(markerPath, JSON.stringify({ sentAt: sentAt.toISOString() }), { access: "private", token: process.env.BLOB_READ_WRITE_TOKEN!, addRandomSuffix: false, contentType: "application/json" });
+        await writeJson(markerPath, { sentAt: sentAt.toISOString() });
         deliveryDiagnostics.push({ symbol: signal.symbol, timeframe: signal.timeframe, type: signal.type, confirmedAt: signal.confirmedAt, sendStartedAt: sendStartedAt.toISOString(), sentAt: sentAt.toISOString(), delayMs: sentAt.getTime() - new Date(signal.confirmedAt).getTime() });
         messagesSent++; signalsSent++;
       })().catch(error => {
