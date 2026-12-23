@@ -33,8 +33,14 @@ const SETTINGS_PATH = "trading-180-days/settings.json";
 const TRADES_PREFIX = "trading-180-days/trades/";
 const ADJUSTMENTS_PREFIX = "trading-180-days/adjustments/";
 
+function blobToken(): string {
+  const token = process.env.BLOB_READ_WRITE_TOKEN;
+  if (!token) throw new Error("BLOB_READ_WRITE_TOKEN_NOT_CONFIGURED");
+  return token;
+}
+
 async function readJsonBlob<T>(pathname: string): Promise<T | null> {
-  const blob = await get(pathname, { access: "private" });
+  const blob = await get(pathname, { access: "private", token: blobToken() });
   if (!blob) return null;
   const raw = await new Response(blob.stream).text();
   return JSON.parse(raw) as T;
@@ -45,7 +51,7 @@ async function listTradeBlobs(): Promise<ClosedTrade[]> {
   let cursor: string | undefined;
 
   do {
-    const page = await list({ prefix: TRADES_PREFIX, limit: 1000, cursor });
+    const page = await list({ prefix: TRADES_PREFIX, limit: 1000, cursor, token: blobToken() });
     for (const blob of page.blobs) {
       const trade = await readJsonBlob<ClosedTrade>(blob.pathname);
       if (trade && typeof trade.id === "string") found.push(trade);
@@ -60,7 +66,7 @@ async function listAdjustmentBlobs(): Promise<ManualAdjustment[]> {
   const found: ManualAdjustment[] = [];
   let cursor: string | undefined;
   do {
-    const page = await list({ prefix: ADJUSTMENTS_PREFIX, limit: 1000, cursor });
+    const page = await list({ prefix: ADJUSTMENTS_PREFIX, limit: 1000, cursor, token: blobToken() });
     for (const blob of page.blobs) {
       const item = await readJsonBlob<ManualAdjustment>(blob.pathname);
       if (item && typeof item.id === "string") found.push(item);
@@ -91,6 +97,7 @@ export async function initializeSettings(settings: AppSettings): Promise<boolean
     // No overwrite: concurrent start requests cannot replace the first settings blob.
     await put(SETTINGS_PATH, JSON.stringify(settings), {
       access: "private",
+      token: blobToken(),
       addRandomSuffix: false,
       contentType: "application/json",
     });
@@ -107,6 +114,7 @@ export async function appendTrade(trade: ClosedTrade): Promise<void> {
   // Each closed trade gets its own immutable blob, preventing read-modify-write data loss.
   await put(`${TRADES_PREFIX}${trade.id}.json`, JSON.stringify(trade), {
     access: "private",
+    token: blobToken(),
     addRandomSuffix: false,
     contentType: "application/json",
   });
